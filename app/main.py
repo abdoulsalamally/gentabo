@@ -100,7 +100,17 @@ async def health() -> dict[str, str]:
 _static = Path(settings.static_dir)
 
 if _static.is_dir():
-    app.mount("/assets", StaticFiles(directory=_static / "assets"), name="assets")
+    # StaticFiles raises at import time if the directory is missing, which would kill
+    # the process before a single log line explains why. Say what is wrong instead.
+    _assets = _static / "assets"
+    if not _assets.is_dir():
+        raise RuntimeError(
+            f"STATIC_DIR={_static} exists but has no assets/ directory. "
+            "The frontend build is incomplete -- rebuild the image."
+        )
+
+    logger.info("Serving the frontend from %s", _static.resolve())
+    app.mount("/assets", StaticFiles(directory=_assets), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str) -> FileResponse:
