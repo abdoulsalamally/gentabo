@@ -1,0 +1,8 @@
+# docker-entrypoint.sh MUST have LF endings.
+#
+# Git on Windows will happily commit it with CRLF, and the Linux container then fails
+# to start with "exec /usr/local/bin/entrypoint.sh: no such file or directory" -- an
+# error that names the file it just found, and sends people hunting for a missing file
+# that is right there. The culprit is the \r in the shebang line.
+*.sh text eol=lf
+Dockerfile text eol=lf

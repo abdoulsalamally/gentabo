@@ -1,0 +1,21 @@
+# Pinned against Python 3.14 (the version installed locally). Every package here
+# resolves to a prebuilt wheel -- no compiler needed on Windows.
+fastapi==0.139.0
+uvicorn[standard]==0.51.0
+sqlalchemy[asyncio]==2.0.51
+asyncpg==0.31.0
+alembic==1.18.5
+pgvector==0.5.0
+pydantic==2.13.4
+pydantic-settings==2.14.2
+python-multipart==0.0.32
+bcrypt==5.0.0
+pyjwt==2.13.0
+email-validator==2.3.0
+anthropic==0.116.0
+openai==2.45.0
+pymupdf==1.28.0
+python-docx==1.2.0
+python-pptx==1.0.2
+openpyxl==3.1.5
+tiktoken==0.13.0

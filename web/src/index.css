@@ -1,0 +1,249 @@
+@import "tailwindcss";
+
+/* Key the `dark:` variant off a class rather than the OS media query, so the theme
+   toggle can override the system preference. theme.tsx puts `.dark` on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-white text-slate-900 antialiased;
+}
+.dark body {
+  @apply bg-slate-950 text-slate-100;
+}
+
+/* ---------- animations ---------- */
+
+@keyframes ka-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.35;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+@keyframes ka-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes ka-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ka-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.ka-dot {
+  animation: ka-bounce 1.2s infinite ease-in-out;
+}
+
+.ka-skeleton {
+  position: relative;
+  overflow: hidden;
+}
+.ka-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.6), transparent);
+  animation: ka-shimmer 1.6s infinite;
+}
+.dark .ka-skeleton::after {
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.06), transparent);
+}
+
+.ka-enter {
+  animation: ka-fade-up 0.28s ease-out both;
+}
+
+/* ---------- landing hero ---------- */
+
+/* Two slow, off-phase blobs. Long durations and large blur keep it atmospheric
+   rather than distracting — the eye should notice depth, not movement. */
+@keyframes ka-aurora {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(4%, -3%, 0) scale(1.08);
+  }
+  66% {
+    transform: translate3d(-4%, 2%, 0) scale(0.95);
+  }
+}
+
+.ka-aurora {
+  animation: ka-aurora 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* The cairn assembles: each stone drops into place from above, base first.
+   The mark isn't decoration here — watching it stack IS the brand idea. */
+@keyframes ka-stack {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ka-stone {
+  animation: ka-stack 0.55s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+  transform-origin: center;
+}
+
+/* ...then breathes, so the hero is never fully static. */
+@keyframes ka-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.ka-float {
+  animation: ka-float 5.5s ease-in-out infinite;
+  animation-delay: 1.4s;
+}
+
+/* Staggered reveal for the headline, subhead and buttons. */
+@keyframes ka-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ka-rise {
+  animation: ka-rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* A light sweep across the primary CTA, on a long loop. */
+@keyframes ka-sheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  55%,
+  100% {
+    transform: translateX(320%) skewX(-18deg);
+  }
+}
+
+.ka-sheen::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.28), transparent);
+  animation: ka-sheen 4.5s ease-in-out infinite;
+}
+.dark .ka-sheen::after {
+  background: linear-gradient(90deg, transparent, rgb(15 23 42 / 0.18), transparent);
+}
+
+/* Motion is a garnish, never the message. Anyone who has asked their OS to calm
+   down gets the finished layout with no movement at all. */
+@media (prefers-reduced-motion: reduce) {
+  .ka-aurora,
+  .ka-stone,
+  .ka-float,
+  .ka-rise,
+  .ka-sheen::after,
+  .ka-enter,
+  .ka-dot,
+  .ka-skeleton::after {
+    animation: none !important;
+  }
+  .ka-stone,
+  .ka-rise {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The streaming caret: keeps blinking while tokens arrive, so a slow answer reads
+   as "working" rather than "stuck". */
+.ka-caret::after {
+  content: "▍";
+  margin-left: 1px;
+  animation: ka-blink 1s step-end infinite;
+  color: rgb(100 116 139);
+}
+
+/* ---------- markdown answers ---------- */
+
+.prose-answer > * + * {
+  margin-top: 0.75rem;
+}
+.prose-answer ul {
+  @apply list-disc space-y-1 pl-5;
+}
+.prose-answer ol {
+  @apply list-decimal space-y-1 pl-5;
+}
+.prose-answer code {
+  @apply rounded bg-slate-100 px-1 py-0.5 text-[0.85em] dark:bg-slate-800;
+}
+.prose-answer pre {
+  @apply overflow-x-auto rounded-lg bg-slate-900 p-3 text-sm text-slate-100 dark:bg-black/40;
+}
+.prose-answer pre code {
+  @apply bg-transparent p-0;
+}
+.prose-answer h1,
+.prose-answer h2,
+.prose-answer h3 {
+  @apply font-semibold;
+}
+.prose-answer a {
+  @apply underline underline-offset-2;
+}
+.prose-answer table {
+  @apply w-full border-collapse text-sm;
+}
+.prose-answer th,
+.prose-answer td {
+  @apply border border-slate-200 px-2 py-1 text-left dark:border-slate-700;
+}

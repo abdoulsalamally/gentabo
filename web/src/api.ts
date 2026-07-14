@@ -1,0 +1,304 @@
+export type Role = "admin" | "member";
+export type DocStatus = "pending" | "processing" | "ready" | "failed";
+
+export interface Me {
+  id: string;
+  email: string;
+  role: Role;
+  is_active: boolean;
+  must_change_password: boolean;
+  tenant_id: string;
+  tenant_name: string;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  role: Role;
+  is_active: boolean;
+  must_change_password: boolean;
+  created_at: string;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+}
+
+export interface Doc {
+  id: string;
+  filename: string;
+  size_bytes: number;
+  page_count: number | null;
+  chunk_count: number;
+  status: DocStatus;
+  error: string | null;
+  category_id: string | null;
+  category_name: string | null;
+  created_at: string;
+}
+
+export interface Citation {
+  id?: string;
+  index?: number;
+  document_id: string | null;
+  source_filename?: string;
+  filename?: string;
+  page_no: number | null;
+  cited_text: string;
+  verified?: boolean;
+}
+
+export interface Message {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  abstained: boolean;
+  created_at: string;
+  citations: Citation[];
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  category_id: string | null;
+  created_at: string;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: Message[];
+}
+
+export interface Tenant {
+  id: string;
+  name: string;
+  voice_prompt: string;
+  abstention_message: string;
+}
+
+export interface SystemPromptPreview {
+  grounding_rules: string;
+  voice_prompt: string;
+  composed: string;
+  provider: string;
+  model: string;
+  verified_citations: boolean;
+  dense_floor: number;
+  lexical_floor: number;
+}
+
+const TOKEN_KEY = "ka.access";
+const REFRESH_KEY = "ka.refresh";
+
+export const tokens = {
+  get access() {
+    return localStorage.getItem(TOKEN_KEY);
+  },
+  get refresh() {
+    return localStorage.getItem(REFRESH_KEY);
+  },
+  set(access: string, refresh: string) {
+    localStorage.setItem(TOKEN_KEY, access);
+    localStorage.setItem(REFRESH_KEY, refresh);
+  },
+  clear() {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+  },
+};
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function refreshTokens(): Promise<boolean> {
+  const refresh = tokens.refresh;
+  if (!refresh) return false;
+  const r = await fetch("/api/auth/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refresh }),
+  });
+  if (!r.ok) return false;
+  const data = await r.json();
+  tokens.set(data.access_token, data.refresh_token);
+  return true;
+}
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const access = tokens.access;
+  return access ? { ...extra, Authorization: `Bearer ${access}` } : extra;
+}
+
+/** Fetch with one transparent refresh-and-retry on 401. */
+async function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  let r = await fetch(path, { ...init, headers: authHeaders(init.headers as Record<string, string>) });
+  if (r.status === 401 && (await refreshTokens())) {
+    r = await fetch(path, { ...init, headers: authHeaders(init.headers as Record<string, string>) });
+  }
+  return r;
+}
+
+async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isForm = init.body instanceof FormData;
+  const r = await authedFetch(path, {
+    ...init,
+    headers: isForm ? (init.headers as Record<string, string>) : { "Content-Type": "application/json", ...(init.headers as Record<string, string>) },
+  });
+
+  if (!r.ok) {
+    let detail = r.statusText;
+    try {
+      const body = await r.json();
+      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(r.status, detail);
+  }
+  if (r.status === 204) return undefined as T;
+  return r.json() as Promise<T>;
+}
+
+export const Api = {
+  async login(email: string, password: string) {
+    const r = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!r.ok) throw new ApiError(r.status, "Incorrect email or password.");
+    const data = await r.json();
+    tokens.set(data.access_token, data.refresh_token);
+  },
+  me: () => api<Me>("/api/auth/me"),
+  changePassword: (current_password: string, new_password: string) =>
+    api<void>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+
+  tenant: () => api<Tenant>("/api/tenant"),
+  updateTenant: (body: Partial<Tenant>) =>
+    api<Tenant>("/api/tenant", { method: "PATCH", body: JSON.stringify(body) }),
+  systemPrompt: () => api<SystemPromptPreview>("/api/tenant/system-prompt"),
+
+  users: () => api<User[]>("/api/users"),
+  createUser: (email: string, role: Role) =>
+    api<{ user: User; temporary_password: string }>("/api/users", {
+      method: "POST",
+      body: JSON.stringify({ email, role }),
+    }),
+  deleteUser: (id: string) => api<void>(`/api/users/${id}`, { method: "DELETE" }),
+
+  categories: () => api<Category[]>("/api/categories"),
+  createCategory: (name: string) =>
+    api<Category>("/api/categories", { method: "POST", body: JSON.stringify({ name }) }),
+  deleteCategory: (id: string) => api<void>(`/api/categories/${id}`, { method: "DELETE" }),
+
+  documents: () => api<Doc[]>("/api/documents"),
+  uploadDocument: (file: File, categoryId: string | null) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (categoryId) form.append("category_id", categoryId);
+    return api<Doc>("/api/documents", { method: "POST", body: form });
+  },
+  setDocumentCategory: (id: string, categoryId: string | null) =>
+    api<Doc>(`/api/documents/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ category_id: categoryId }),
+    }),
+  deleteDocument: (id: string) => api<void>(`/api/documents/${id}`, { method: "DELETE" }),
+  reingestDocument: (id: string) => api<Doc>(`/api/documents/${id}/reingest`, { method: "POST" }),
+
+  conversations: () => api<Conversation[]>("/api/conversations"),
+  conversation: (id: string) => api<ConversationDetail>(`/api/conversations/${id}`),
+  createConversation: (categoryId: string | null) =>
+    api<Conversation>("/api/conversations", {
+      method: "POST",
+      body: JSON.stringify({ category_id: categoryId }),
+    }),
+  deleteConversation: (id: string) =>
+    api<void>(`/api/conversations/${id}`, { method: "DELETE" }),
+};
+
+export interface StreamHandlers {
+  onMeta?: (meta: { provider: string; model: string; verified_citations: boolean }) => void;
+  onToken: (text: string) => void;
+  onCitation: (citation: Citation) => void;
+  onAbstained: (reason: string) => void;
+  onDone: (info: { message_id: string; abstained: boolean }) => void;
+  onError: (message: string) => void;
+}
+
+/**
+ * Stream an answer over SSE.
+ *
+ * Uses fetch + ReadableStream rather than EventSource: EventSource cannot send an
+ * Authorization header (and cannot POST), which makes it useless for an
+ * authenticated API. The trade is that we parse the SSE framing ourselves.
+ */
+export async function askStream(
+  conversationId: string,
+  question: string,
+  handlers: StreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const r = await authedFetch(`/api/conversations/${conversationId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+    signal,
+  });
+
+  if (!r.ok || !r.body) {
+    handlers.onError(`Request failed (${r.status}).`);
+    return;
+  }
+
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    // SSE frames are separated by a blank line. A frame can arrive split across
+    // chunks, so only consume complete ones and keep the remainder buffered.
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() ?? "";
+
+    for (const frame of frames) {
+      const line = frame.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      const event = JSON.parse(line.slice(6));
+
+      switch (event.type) {
+        case "meta":
+          handlers.onMeta?.(event);
+          break;
+        case "token":
+          handlers.onToken(event.text);
+          break;
+        case "citation":
+          handlers.onCitation(event);
+          break;
+        case "abstained":
+          handlers.onAbstained(event.reason);
+          break;
+        case "done":
+          handlers.onDone(event);
+          break;
+        case "error":
+          handlers.onError(event.message);
+          break;
+      }
+    }
+  }
+}
