@@ -1,0 +1,16 @@
+{"question": "how often do I get a new laptop?", "expect": "handbook.docx"}
+{"question": "what is the replacement cycle for a monitor?", "expect": "handbook.docx"}
+{"question": "how long do I have to submit an expense claim?", "expect": "handbook.docx"}
+{"question": "do I need a receipt for a 40 euro meal?", "expect": "handbook.docx"}
+{"question": "who approves additional equipment requests?", "expect": "handbook.docx"}
+{"question": "how long do we keep customer interaction logs?", "expect": "workshop.pptx"}
+{"question": "who signs off on a retention exception?", "expect": "workshop.pptx"}
+{"question": "when does the escalation clock start?", "expect": "workshop.pptx"}
+{"question": "how quickly must tier 1 escalate to tier 2?", "expect": "workshop.pptx"}
+{"question": "what are the support hours?", "expect": "notes.txt"}
+{"question": "is there out of hours cover?", "expect": "notes.txt"}
+{"question": "what is the capital of France?", "expect": null}
+{"question": "how do I reset my Salesforce password?", "expect": null}
+{"question": "what is our parental leave policy?", "expect": null}
+{"question": "who won the world cup in 1998?", "expect": null}
+{"question": "what is the company's revenue forecast for next year?", "expect": null}
