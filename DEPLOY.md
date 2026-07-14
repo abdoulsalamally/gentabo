@@ -55,8 +55,10 @@ OPENAI_GENERATION_MODEL=gpt-4o
 # ANTHROPIC_API_KEY=sk-ant-...
 
 STORAGE_DIR=/data/storage
-WEB_CONCURRENCY=2
 ```
+
+> **Do not set `WEB_CONCURRENCY` / uvicorn `--workers`.** The image runs a single
+> uvicorn process on purpose — see *Scaling* below.
 
 Generate a fresh secret — do not reuse the development one:
 
@@ -124,6 +126,40 @@ document.
 Europe, every database round trip costs ~400ms and a chat turn makes several. A Neon
 project in the same region as the VPS — or Postgres on the VPS itself — is the biggest
 latency win available.
+
+## Scaling
+
+Add **replicas** in Dokploy (Advanced → Replicas). Do **not** add uvicorn workers.
+
+Two reasons. First, Python 3.14 changed the default multiprocessing start method on
+Linux from `fork` to `forkserver`, and uvicorn's multi-worker supervisor does not
+survive it — every worker dies instantly with no traceback and the proxy returns 502
+(see Troubleshooting). Second, this app is I/O-bound almost end to end (Postgres,
+OpenAI, OCR), so a single asyncio process already handles concurrency well, while each
+extra worker loads its own copy of PyMuPDF, tiktoken and the SDKs — real memory on a
+small VPS.
+
+Replicas give you the same throughput with crash isolation and a real load balancer in
+front.
+
+## Troubleshooting
+
+**"No start command could be found" / Nixpacks in the build log.**
+Dokploy is ignoring the Dockerfile. Set **Build Type → Dockerfile**, **Docker File →
+`Dockerfile`**, and make sure **Base Directory is `/`**, not `/backend` — the build is
+multi-stage and needs both `web/` and `backend/` in its context.
+
+**502 Bad Gateway, and the logs show `Child process [40] died` on repeat.**
+Uvicorn was started with `--workers`. Remove it (the current entrypoint does not use
+it) and redeploy. The workers die silently in the multiprocessing supervisor, before
+any application code runs — which is why there is no traceback to find.
+
+**502 with a real traceback in the logs.**
+That is the app failing to start. The single-process entrypoint prints it in full;
+read the last exception. Most often it is a missing environment variable.
+
+**Uploads disappear after a redeploy.**
+The `/data` volume is not mounted. See *The volume* above.
 
 ## Updating
 
