@@ -135,6 +135,18 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
 
 
+class PassageOut(BaseModel):
+    """One indexed chunk — what the assistant is actually given, verbatim."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    ordinal: int
+    page_no: int | None
+    token_count: int
+    content: str
+
+
 class DocumentUpdate(BaseModel):
     # None means "uncategorized" -- an explicit choice, not a missing field.
     category_id: uuid.UUID | None = None

@@ -3,6 +3,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
 from app.config import settings
@@ -10,7 +11,7 @@ from app.deps import AdminUser, CurrentUser, Repo
 from app.ingest.extract import EXTENSION_MIME, SUPPORTED_EXTENSIONS  # noqa: F401
 from app.ingest.pipeline import ingest_document
 from app.models import Category, Chunk, Document
-from app.schemas import DocumentOut, DocumentUpdate
+from app.schemas import DocumentOut, DocumentUpdate, PassageOut
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +178,59 @@ async def delete_document(document_id: uuid.UUID, admin: AdminUser, repo: Repo) 
         path.unlink(missing_ok=True)
     except OSError:
         logger.warning("Could not remove file for document %s at %s", document_id, path)
+
+
+@router.get("/{document_id}/file")
+async def document_file(
+    document_id: uuid.UUID, user: CurrentUser, repo: Repo
+) -> FileResponse:
+    """Stream the original file back.
+
+    Readable by any member -- they can already see the document list and its citations,
+    so withholding the source they are being asked to trust would be perverse.
+
+    `inline` so the browser renders a PDF or image in place rather than downloading it.
+    repo.get() is tenant-scoped, so one tenant cannot read another's file by guessing an
+    id -- the same guard as everywhere else.
+    """
+    doc = await repo.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
+
+    path = Path(doc.storage_path)
+    if not path.is_file():
+        raise HTTPException(
+            status.HTTP_410_GONE,
+            "The original file is no longer on disk. Re-upload it to restore the preview.",
+        )
+
+    return FileResponse(
+        path,
+        media_type=doc.mime,
+        filename=doc.filename,
+        content_disposition_type="inline",
+    )
+
+
+@router.get("/{document_id}/passages", response_model=list[PassageOut])
+async def document_passages(
+    document_id: uuid.UUID, user: CurrentUser, repo: Repo
+) -> list[Chunk]:
+    """The text the assistant actually reads.
+
+    This is the preview for formats a browser cannot render (Word, Excel, PowerPoint),
+    and it is more useful than a rendering would be: it shows exactly what was extracted
+    -- including OCR output and the speaker notes pulled out of a deck -- so an admin can
+    see why an answer did or didn't come out of a file.
+    """
+    doc = await repo.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")
+
+    result = await repo.session.execute(
+        select(Chunk).where(Chunk.document_id == doc.id).order_by(Chunk.ordinal)
+    )
+    return list(result.scalars())
 
 
 @router.get("/stats")
