@@ -2,10 +2,12 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import { Spinner } from "./components/Loading";
 import { GentaboMark } from "./brand";
+import Shell from "./components/Shell";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Chat from "./pages/Chat";
-import Admin from "./pages/Admin";
+import AIConfig from "./pages/AIConfig";
+import Settings from "./pages/Settings";
 import type { ReactNode } from "react";
 
 function Booting() {
@@ -43,22 +45,36 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Front />} />
       <Route path="/login" element={<Login />} />
+
+      {/* Everything inside the app shares one shell, so the sidebar stays on screen
+          while you move between chat, AI config and settings. */}
       <Route
-        path="/chat"
         element={
           <Protected>
-            <Chat />
+            <Shell />
           </Protected>
         }
-      />
-      <Route
-        path="/admin"
-        element={
-          <Protected adminOnly>
-            <Admin />
-          </Protected>
-        }
-      />
+      >
+        <Route path="/chat" element={<Chat />} />
+        <Route path="/chat/:id" element={<Chat />} />
+        <Route
+          path="/ai-config"
+          element={
+            <Protected adminOnly>
+              <AIConfig />
+            </Protected>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <Protected adminOnly>
+              <Settings />
+            </Protected>
+          }
+        />
+      </Route>
+
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

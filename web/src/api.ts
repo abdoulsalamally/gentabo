@@ -38,6 +38,14 @@ export interface Doc {
   created_at: string;
 }
 
+export interface Passage {
+  id: string;
+  ordinal: number;
+  page_no: number | null;
+  token_count: number;
+  content: string;
+}
+
 export interface Citation {
   id?: string;
   index?: number;
@@ -207,6 +215,24 @@ export const Api = {
     if (categoryId) form.append("category_id", categoryId);
     return api<Doc>("/api/documents", { method: "POST", body: form });
   },
+  passages: (id: string) => api<Passage[]>(`/api/documents/${id}/passages`),
+
+  /**
+   * Fetch the original file as an object URL.
+   *
+   * It has to go through fetch, not straight into an <iframe src>: the endpoint is
+   * authenticated and an iframe cannot send an Authorization header. So we pull the
+   * bytes with the token, wrap them in a blob URL, and point the viewer at that.
+   * The caller MUST revokeObjectURL when done or the blob leaks for the life of the tab.
+   */
+  documentObjectUrl: async (id: string): Promise<string> => {
+    const r = await authedFetch(`/api/documents/${id}/file`);
+    if (!r.ok) {
+      throw new ApiError(r.status, r.status === 410 ? "The original file is missing." : "Could not load the file.");
+    }
+    return URL.createObjectURL(await r.blob());
+  },
+
   setDocumentCategory: (id: string, categoryId: string | null) =>
     api<Doc>(`/api/documents/${id}`, {
       method: "PATCH",

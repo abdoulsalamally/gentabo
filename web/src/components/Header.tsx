@@ -75,7 +75,10 @@ export default function Header({ left }: { left?: ReactNode }) {
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white/80 px-3 backdrop-blur-md sm:px-5 dark:border-slate-800 dark:bg-slate-950/80">
       {left}
 
-      <Link to="/chat" className="flex items-center gap-2">
+      {/* Only on small screens. On desktop the sidebar already shows the brand, and
+          repeating it in the header was just noise sitting on top of itself. When the
+          sidebar collapses on mobile, this becomes the only place it appears. */}
+      <Link to="/chat" className="flex items-center gap-2 lg:hidden">
         <GentaboMark className="h-5 w-5 text-slate-900 dark:text-white" />
         <span className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-white">
           {BRAND.name}
