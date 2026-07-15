@@ -123,8 +123,13 @@ class MessageOut(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     abstained: bool
+    rating: Literal["up", "down"] | None = None
     created_at: datetime
     citations: list[CitationOut] = []
+
+
+class FeedbackRequest(BaseModel):
+    rating: Literal["up", "down"] | None = None  # None clears the rating
 
 
 class ConversationDetail(ConversationOut):

@@ -175,6 +175,7 @@ class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="ck_messages_role"),
+        CheckConstraint("rating IN ('up', 'down')", name="ck_messages_rating"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -188,6 +189,8 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # True when we abstained without calling the model (score floor).
     abstained: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Thumbs feedback from the conversation owner: 'up' | 'down' | None (not rated).
+    rating: Mapped[str | None] = mapped_column(String(4), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -12,7 +12,17 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.db import engine
-from app.routers import auth, categories, chat, documents, retrieval, tenant, users
+from app.routers import (
+    analytics,
+    auth,
+    categories,
+    chat,
+    documents,
+    feedback,
+    retrieval,
+    tenant,
+    users,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -79,6 +89,8 @@ app.include_router(categories.router)
 app.include_router(documents.router)
 app.include_router(retrieval.router)
 app.include_router(chat.router)
+app.include_router(analytics.router)
+app.include_router(feedback.router)
 
 
 @app.get("/health")
