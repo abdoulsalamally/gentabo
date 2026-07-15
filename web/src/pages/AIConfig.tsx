@@ -3,6 +3,7 @@ import {
   Api,
   type Category,
   type Doc,
+  type EvalResult,
   type SystemPromptPreview,
   type Tenant,
 } from "../api";
@@ -11,6 +12,7 @@ import {
   EyeIcon,
   FileIcon,
   FolderIcon,
+  GaugeIcon,
   ShieldIcon,
   SparkIcon,
   TrashIcon,
@@ -29,7 +31,7 @@ import {
   inputCls,
 } from "../components/ui";
 
-type Tab = "documents" | "categories" | "voice";
+type Tab = "documents" | "categories" | "voice" | "evaluation";
 
 export default function AIConfig() {
   const [tab, setTab] = useState<Tab>("documents");
@@ -50,6 +52,11 @@ export default function AIConfig() {
               icon: <FolderIcon className="h-4 w-4" />,
             },
             { id: "voice", label: "Voice", icon: <BotIcon className="h-4 w-4" /> },
+            {
+              id: "evaluation",
+              label: "Evaluation",
+              icon: <GaugeIcon className="h-4 w-4" />,
+            },
           ]}
         />
       }
@@ -57,6 +64,7 @@ export default function AIConfig() {
       {tab === "documents" && <Documents />}
       {tab === "categories" && <Categories />}
       {tab === "voice" && <Voice />}
+      {tab === "evaluation" && <Evaluation />}
     </Page>
   );
 }
@@ -626,5 +634,229 @@ function Voice() {
         )}
       </Card>
     </>
+  );
+}
+
+/* --------------------------------------------------------------- evaluation */
+
+const EVAL_PLACEHOLDER = `Paste one test per line, as JSON.
+"expect" is the filename that should be retrieved, or null if the answer isn't in your documents:
+
+{"question": "What is the FOB price per kg?", "expect": "Export dossier.pdf"}
+{"question": "What is our parental leave policy?", "expect": null}`;
+
+function Evaluation() {
+  const [text, setText] = useState("");
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<EvalResult | null>(null);
+  const [error, setError] = useState("");
+
+  async function run() {
+    setError("");
+    const cases: { question: string; expect: string | null }[] = [];
+    for (const [n, line] of text.split("\n").entries()) {
+      const s = line.trim();
+      if (!s) continue;
+      try {
+        const o = JSON.parse(s);
+        if (!o.question) throw new Error();
+        cases.push({ question: String(o.question), expect: o.expect ?? null });
+      } catch {
+        setError(`Line ${n + 1} isn't valid: ${s.slice(0, 60)}`);
+        return;
+      }
+    }
+    if (cases.length === 0) {
+      setError("Add at least one test.");
+      return;
+    }
+    setRunning(true);
+    try {
+      setResult(await Api.evaluate(cases));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Evaluation failed.");
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  return (
+    <>
+      <Card
+        title="Measure accuracy on your documents"
+        subtitle="Ask real questions with the file that should answer each one. The harness reports how often the right source is retrieved, how often it wrongly refuses, and how often it correctly refuses — then recommends a relevance floor."
+        icon={<GaugeIcon className="h-4 w-4" />}
+        action={
+          <button disabled={running} onClick={run} className={`min-w-24 ${btnCls}`}>
+            {running ? <Spinner className="h-4 w-4" /> : "Run"}
+          </button>
+        }
+      >
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          rows={7}
+          placeholder={EVAL_PLACEHOLDER}
+          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 font-mono text-[13px] outline-none transition focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-slate-400 dark:focus:ring-white/5"
+        />
+        {error && <ErrorNote>{error}</ErrorNote>}
+      </Card>
+
+      {result && <EvalReport result={result} />}
+    </>
+  );
+}
+
+function EvalReport({ result }: { result: EvalResult }) {
+  const m = result.metrics;
+  const overlap = result.recommended_floor === null;
+
+  return (
+    <>
+      <Card title="Results" icon={<GaugeIcon className="h-4 w-4" />}>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <StatTile
+            label={`Recall — right source retrieved (of ${result.counts.answerable})`}
+            value={`${Math.round(m.recall * 100)}%`}
+            tone={m.recall >= 0.9 ? "good" : m.recall >= 0.7 ? "neutral" : "bad"}
+          />
+          <StatTile
+            label={`Wrongly refused (of ${result.counts.answerable})`}
+            value={m.wrongly_refused_n}
+            tone={m.wrongly_refused_n === 0 ? "good" : "bad"}
+          />
+          <StatTile
+            label={`Correctly refused (of ${result.counts.unanswerable})`}
+            value={m.correctly_refused_n}
+            tone={
+              m.correctly_refused_n === result.counts.unanswerable ? "good" : "neutral"
+            }
+          />
+        </div>
+
+        <div
+          className={`mt-4 rounded-xl px-4 py-3 text-sm ${
+            overlap
+              ? "bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+              : "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
+          }`}
+        >
+          {overlap ? (
+            <>
+              <strong>No clean threshold exists for this set.</strong> Some answerable
+              and unanswerable questions score in the same range, so any floor either
+              leaks or over-refuses. That points at retrieval quality — chunking or the
+              documents themselves — not the threshold.
+            </>
+          ) : (
+            <>
+              <strong>Recommended relevance floor: {result.recommended_floor}</strong>{" "}
+              {result.recommended_floor === result.current_floor
+                ? "— which is what you're already using."
+                : `— you're currently on ${result.current_floor}. Set RETRIEVAL_DENSE_FLOOR to change it.`}
+            </>
+          )}
+        </div>
+      </Card>
+
+      <Card
+        title="Threshold sweep"
+        subtitle="How each candidate floor would score this set. The best floor refuses everything unanswerable while wrongly refusing nothing."
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs tracking-wide text-slate-400 uppercase dark:text-slate-600">
+              <tr>
+                <th className="pb-2 font-medium">Floor</th>
+                <th className="pb-2 font-medium">Answered ✓</th>
+                <th className="pb-2 font-medium">Wrongly refused</th>
+                <th className="pb-2 font-medium">Correctly refused</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {result.sweep.map((s) => (
+                <tr
+                  key={s.floor}
+                  className={
+                    s.floor === result.recommended_floor
+                      ? "bg-emerald-50/60 dark:bg-emerald-950/20"
+                      : ""
+                  }
+                >
+                  <td className="py-2 font-medium tabular-nums text-slate-800 dark:text-slate-100">
+                    {s.floor.toFixed(2)}
+                    {s.is_current && (
+                      <span className="ml-1.5 text-xs font-normal text-slate-400">
+                        current
+                      </span>
+                    )}
+                    {s.floor === result.recommended_floor && (
+                      <span className="ml-1.5 text-xs font-normal text-emerald-600 dark:text-emerald-400">
+                        recommended
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 tabular-nums text-slate-600 dark:text-slate-400">
+                    {s.answered_ok}/{result.counts.answerable}
+                  </td>
+                  <td
+                    className={`py-2 tabular-nums ${
+                      s.wrongly_refused > 0
+                        ? "text-red-600 dark:text-red-400"
+                        : "text-slate-600 dark:text-slate-400"
+                    }`}
+                  >
+                    {s.wrongly_refused}/{result.counts.answerable}
+                  </td>
+                  <td className="py-2 tabular-nums text-slate-600 dark:text-slate-400">
+                    {s.correctly_refused}/{result.counts.unanswerable}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      <Card title="Per-question" padded={false}>
+        <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+          {result.cases.map((c, i) => (
+            <li key={i} className="flex items-start gap-3 px-5 py-3">
+              <Verdict verdict={c.verdict} />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-slate-800 dark:text-slate-100">{c.question}</p>
+                <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-600">
+                  {c.expect ? `expected ${c.expect}` : "expected a refusal"} · best match{" "}
+                  {c.best_dense.toFixed(2)} · keyword {c.best_lexical.toFixed(2)}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </>
+  );
+}
+
+function Verdict({ verdict }: { verdict: EvalResult["cases"][number]["verdict"] }) {
+  const map = {
+    ok: { label: "OK", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300" },
+    miss: { label: "Miss", cls: "bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300" },
+    wrongly_refused: {
+      label: "Wrongly refused",
+      cls: "bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300",
+    },
+    leaked: {
+      label: "Leaked",
+      cls: "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300",
+    },
+  } as const;
+  const v = map[verdict];
+  return (
+    <span
+      className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${v.cls}`}
+    >
+      {v.label}
+    </span>
   );
 }

@@ -29,8 +29,13 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+
+# A hook the caller can pass to be notified as retrieval moves between stages, so a UI
+# can narrate progress. It receives (stage_id, human_label).
+StatusHook = Callable[[str, str], Awaitable[None]]
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,8 +45,41 @@ from app.db import engine
 from app.ingest.embeddings import embed_query
 from app.models import Chunk, Document
 from app.retrieval.query import to_tsquery_string
+from app.retrieval.rerank import rerank_scores
 
 RRF_K = 60  # standard damping constant; larger = flatter contribution from top ranks
+
+TRACE_SNIPPET_CHARS = 320
+
+
+def result_trace(result: "SearchResult") -> dict:
+    """A compact, user-facing view of how an answer was retrieved.
+
+    Feeds the "why this answer" panel in chat and the admin preview. It is the visible
+    proof of "traceable": the passages that were considered, their scores, and the
+    abstain decision with its reason.
+    """
+    return {
+        "abstain": result.abstain,
+        "reason": result.reason,
+        "reranked": result.reranked,
+        "best_dense": round(result.best_dense, 3),
+        "best_lexical": round(result.best_lexical, 3),
+        "dense_floor": settings.retrieval_dense_floor,
+        "lexical_floor": settings.retrieval_lexical_floor,
+        "passages": [
+            {
+                "filename": c.filename,
+                "page_no": c.page_no,
+                "document_id": str(c.document_id),
+                "dense_sim": round(c.dense_sim, 3),
+                "lexical_score": round(c.lexical_score, 3),
+                "rerank_score": None if c.rerank_score is None else round(c.rerank_score, 3),
+                "snippet": " ".join(c.content.split())[:TRACE_SNIPPET_CHARS],
+            }
+            for c in result.chunks
+        ],
+    }
 
 
 @dataclass(slots=True)
@@ -54,6 +92,7 @@ class RetrievedChunk:
     dense_sim: float  # cosine similarity, 0..1 -- calibrated, comparable across queries
     lexical_score: float  # ts_rank_cd -- unbounded but small
     rrf: float  # fusion score -- ordering only, NOT a relevance measure
+    rerank_score: float | None = None  # 0..1 relevance from the reranker; None if it didn't run
 
 
 @dataclass(slots=True)
@@ -62,6 +101,7 @@ class SearchResult:
     abstain: bool
     best_dense: float
     best_lexical: float
+    reranked: bool = False
 
     @property
     def reason(self) -> str:
@@ -126,9 +166,15 @@ async def hybrid_search(
     query: str,
     category_id: uuid.UUID | None = None,
     top_k: int | None = None,
+    apply_rerank: bool = True,
+    on_status: StatusHook | None = None,
 ) -> SearchResult:
+    # apply_rerank lets the evaluation harness turn reranking off: eval measures
+    # retrieval recall and the abstain decision, both of which are pre-rerank, and it
+    # would otherwise pay for an LLM rerank call on every question in the set.
     top_k = top_k or settings.retrieval_top_k
     candidates = settings.retrieval_candidates
+    use_rerank = apply_rerank and settings.rerank_enabled
 
     query = query.strip()
     if not query:
@@ -167,6 +213,21 @@ async def hybrid_search(
     dense_sims = {row.id: float(row.sim) for row in dense_rows}
     lexical_scores = {row.id: float(row.score) for row in lexical_rows}
 
+    # --- abstain? (BEFORE any reranking) --------------------------------------
+    # Measured across ALL candidates, not just the shortlist: the question is "does
+    # this corpus contain anything relevant", not "is the shortlist good".
+    #
+    # This decision is made on dense + lexical alone, which are pure retrieval signals
+    # that cost no model call. The reranker is an LLM, so running it before this point
+    # would break the core guarantee: no model runs when we refuse. Abstain first,
+    # rerank second, and only when we are actually going to answer.
+    best_dense = max(dense_sims.values(), default=0.0)
+    best_lexical = max(lexical_scores.values(), default=0.0)
+    abstain = (
+        best_dense < settings.retrieval_dense_floor
+        and best_lexical < settings.retrieval_lexical_floor
+    )
+
     # --- fuse ---
     rrf: dict[uuid.UUID, float] = {}
     for rank, row in enumerate(dense_rows, start=1):
@@ -174,7 +235,10 @@ async def hybrid_search(
     for rank, row in enumerate(lexical_rows, start=1):
         rrf[row.id] = rrf.get(row.id, 0.0) + 1.0 / (RRF_K + rank)
 
-    ordered = sorted(rrf.items(), key=lambda kv: kv[1], reverse=True)[:top_k]
+    # When answering, fuse to a wider shortlist and let the reranker pick the final
+    # top_k from it. When abstaining, there is nothing to rerank, so top_k is enough.
+    shortlist_n = settings.rerank_input if (not abstain and use_rerank) else top_k
+    ordered = sorted(rrf.items(), key=lambda kv: kv[1], reverse=True)[:shortlist_n]
     chunk_ids = [cid for cid, _ in ordered]
 
     meta = (
@@ -201,24 +265,27 @@ async def hybrid_search(
         if cid in by_id
     ]
 
-    # --- abstain? ---
-    # Measured across ALL candidates, not just the top_k we kept: the question is
-    # "does this corpus contain anything relevant", not "is the shortlist good".
-    best_dense = max(dense_sims.values(), default=0.0)
-    best_lexical = max(lexical_scores.values(), default=0.0)
+    reranked = False
+    if not abstain and use_rerank and len(chunks) > 1:
+        if on_status is not None:
+            await on_status("reranking", "Selecting the most relevant passages")
+        scores = await rerank_scores(query, [c.content for c in chunks])
+        if scores is not None:
+            for chunk, s in zip(chunks, scores, strict=True):
+                chunk.rerank_score = s
+            chunks.sort(key=lambda c: c.rerank_score or 0.0, reverse=True)
+            reranked = True
 
-    abstain = (
-        best_dense < settings.retrieval_dense_floor
-        and best_lexical < settings.retrieval_lexical_floor
-    )
+    # Trim to the final top_k. After reranking these are the best by relevance; without
+    # it, the best by RRF. `chunks` stays populated even when abstaining, so the admin
+    # preview and the eval sweep can see what retrieval *would* have used -- the only
+    # way to tell a correct refusal from an over-tight threshold.
+    chunks = chunks[:top_k]
 
-    # `chunks` is populated even when abstaining. Callers MUST check `.abstain`
-    # before using them -- the chat layer does. Keeping them is what lets the admin
-    # preview and the eval sweep see what retrieval *would* have used, which is the
-    # only way to tell a correct refusal from an over-tight threshold.
     return SearchResult(
         chunks=chunks,
         abstain=abstain,
         best_dense=best_dense,
         best_lexical=best_lexical,
+        reranked=reranked,
     )

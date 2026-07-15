@@ -1,19 +1,46 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
-import { Api, askStream, type Citation, type Message } from "../api";
+import {
+  Api,
+  askStream,
+  type Citation,
+  type Faithfulness,
+  type Message,
+  type Rating,
+  type RetrievalTrace,
+} from "../api";
 import SourcePanel from "../components/SourcePanel";
+import WhyPanel from "../components/WhyPanel";
 import { SkeletonRows, Spinner, TypingDots } from "../components/Loading";
-import { BRAND, BotIcon, GentaboMark } from "../brand";
+import {
+  BRAND,
+  BotIcon,
+  CheckIcon,
+  CopyIcon,
+  GentaboMark,
+  ThumbDownIcon,
+  ThumbUpIcon,
+} from "../brand";
 import { useConversations } from "../store/conversations";
 
 interface Draft {
   text: string;
   citations: Citation[];
   abstained: boolean;
+  trace: RetrievalTrace | null;
+  faithfulness: Faithfulness | null;
+  status: string | null; // current pipeline stage label, live
 }
 
-const EMPTY_DRAFT: Draft = { text: "", citations: [], abstained: false };
+const EMPTY_DRAFT: Draft = {
+  text: "",
+  citations: [],
+  abstained: false,
+  trace: null,
+  faithfulness: null,
+  status: null,
+};
 
 export default function Chat() {
   const { id: routeId } = useParams();
@@ -28,6 +55,11 @@ export default function Chat() {
   const [source, setSource] = useState<Citation | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // Retrieval traces are live-only -- they belong to the current turn's answers, keyed
+  // by the local message id. Reloading a conversation from the DB shows the answers and
+  // citations, but not the trace (which we do not persist).
+  const [traces, setTraces] = useState<Record<string, RetrievalTrace>>({});
+  const [faith, setFaith] = useState<Record<string, Faithfulness>>({});
 
   // The draft also lives in a ref.
   //
@@ -131,16 +163,30 @@ export default function Chat() {
 
     await askStream(convoId, text, {
       onMeta: (meta) => setVerified(meta.verified_citations),
-      onToken: (t) => update({ text: draftRef.current.text + t }),
+      onStatus: (_stage, label) => {
+        console.log("[onStatus]", label);
+        update({ status: label });
+      },
+      onRetrieval: (trace) => update({ trace }),
+      onToken: (t) => {
+        // The first token means the answer is arriving -- drop the pre-answer status so
+        // the dots give way to text. A later "verifying" status will set it again.
+        const first = draftRef.current.text === "";
+        update(first ? { text: t, status: null } : { text: draftRef.current.text + t });
+      },
       onCitation: (c) => update({ citations: [...draftRef.current.citations, c] }),
-      onAbstained: () => update({ abstained: true }),
+      onFaithfulness: (f) => update({ faithfulness: f, status: null }),
+      onAbstained: () => update({ abstained: true, status: null }),
       onError: (m) => setError(m),
-      onDone: () => {
+      onDone: (info) => {
         const finished = draftRef.current;
+        // Use the REAL server message id, so the thumbs buttons can target it and the
+        // trace/faithfulness maps key off the same id a reload would produce.
+        const aid = info.message_id;
         setMessages((prev) => [
           ...prev,
           {
-            id: `a-${Date.now()}`,
+            id: aid,
             role: "assistant",
             content: finished.text,
             abstained: finished.abstained,
@@ -148,12 +194,31 @@ export default function Chat() {
             citations: finished.citations,
           },
         ]);
+        if (finished.trace) {
+          setTraces((prev) => ({ ...prev, [aid]: finished.trace! }));
+        }
+        if (finished.faithfulness) {
+          setFaith((prev) => ({ ...prev, [aid]: finished.faithfulness! }));
+        }
         setDraft(null);
         draftRef.current = EMPTY_DRAFT;
         setStreaming(false);
         void refresh(); // the backend titles a conversation from its first question
       },
     });
+  }
+
+  async function rate(id: string, next: Rating) {
+    const current = messages.find((m) => m.id === id)?.rating ?? null;
+    // Toggling the active rating clears it.
+    const value: Rating = current === next ? null : next;
+    // Optimistic: reflect the click immediately, revert if the server rejects it.
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, rating: value } : m)));
+    try {
+      await Api.rateMessage(id, value);
+    } catch {
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, rating: current } : m)));
+    }
   }
 
   const empty = messages.length === 0 && !draft && !loading;
@@ -188,7 +253,15 @@ export default function Chat() {
 
           <div className="space-y-7">
             {messages.map((m) => (
-              <Bubble key={m.id} message={m} verified={verified} onCite={setSource} />
+              <Bubble
+                key={m.id}
+                message={m}
+                verified={verified}
+                onCite={setSource}
+                trace={traces[m.id]}
+                faithfulness={faith[m.id]}
+                onRate={rate}
+              />
             ))}
 
             {draft && (
@@ -204,6 +277,9 @@ export default function Chat() {
                 verified={verified}
                 onCite={setSource}
                 streaming={streaming}
+                trace={draft.trace ?? undefined}
+                faithfulness={draft.faithfulness ?? undefined}
+                status={draft.status}
               />
             )}
           </div>
@@ -262,12 +338,21 @@ function Bubble({
   verified,
   onCite,
   streaming,
+  trace,
+  faithfulness,
+  onRate,
 }: {
   message: Message;
   verified: boolean;
   onCite: (c: Citation) => void;
   streaming?: boolean;
+  trace?: RetrievalTrace;
+  faithfulness?: Faithfulness;
+  onRate?: (id: string, rating: Rating) => void;
+  status?: string | null;
 }) {
+  const [copied, setCopied] = useState(false);
+
   if (message.role === "user") {
     return (
       <div className="ka-enter flex justify-end">
@@ -288,7 +373,21 @@ function Bubble({
 
       <div className="min-w-0 flex-1">
         {waiting ? (
-          <TypingDots />
+          <div className="flex items-center gap-2.5">
+            <TypingDots />
+            {/* The live pipeline stage, so the wait reads as work in progress rather
+                than a hang. Cross-fades (via key) as the backend moves between stages;
+                falls back to "Working" before the first stage arrives, so there is
+                always a label beside the dots. */}
+            <span
+              key={status || "working"}
+              className="ka-enter text-sm font-medium text-slate-500 dark:text-slate-400"
+            >
+              {/* `||` not `??`: an empty string should still fall back to a word, so a
+                  bare "…" can never render. */}
+              {status || "Working"}…
+            </span>
+          </div>
         ) : (
           /* A refusal is styled as information, not an error. Saying "I don't know" is
              the assistant working correctly and must not look like a failure. */
@@ -306,6 +405,15 @@ function Bubble({
                 Try rephrasing, or ask an administrator to add the source document.
               </p>
             )}
+          </div>
+        )}
+
+        {/* Post-answer stage (e.g. "Verifying the sources"): the answer is already on
+            screen, so this shows as a quiet line beneath it until the verdict lands. */}
+        {status && !waiting && message.content && (
+          <div className="mt-2 flex items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
+            <Spinner className="h-3 w-3" />
+            {status}…
           </div>
         )}
 
@@ -336,7 +444,120 @@ function Bubble({
             })}
           </div>
         )}
+
+        {faithfulness && !message.abstained && !waiting && (
+          <GroundingBadge faithfulness={faithfulness} />
+        )}
+
+        {trace && !waiting && <WhyPanel trace={trace} />}
+
+        {/* Action row on a finished answer: copy always; thumbs only on a real answer
+            (never a refusal -- its correctness is captured by the content-gap report --
+            or a still-streaming draft). */}
+        {!waiting && message.content && message.id !== "draft" && (
+          <div className="mt-2.5 flex items-center gap-1">
+            <button
+              onClick={async () => {
+                await navigator.clipboard.writeText(message.content);
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1600);
+              }}
+              aria-label="Copy answer"
+              title={copied ? "Copied" : "Copy"}
+              className={`grid h-7 w-7 place-items-center rounded-lg transition ${
+                copied
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+              }`}
+            >
+              {copied ? <CheckIcon className="h-4 w-4" /> : <CopyIcon className="h-4 w-4" />}
+            </button>
+
+            {onRate && !message.abstained && (
+              <>
+                <button
+                  onClick={() => onRate(message.id, "up")}
+                  aria-label="Helpful"
+                  title="Helpful"
+                  className={`grid h-7 w-7 place-items-center rounded-lg transition ${
+                    message.rating === "up"
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                  }`}
+                >
+                  <ThumbUpIcon className="h-4 w-4" filled={message.rating === "up"} />
+                </button>
+                <button
+                  onClick={() => onRate(message.id, "down")}
+                  aria-label="Not helpful"
+                  title="Not helpful"
+                  className={`grid h-7 w-7 place-items-center rounded-lg transition ${
+                    message.rating === "down"
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                  }`}
+                >
+                  <ThumbDownIcon className="h-4 w-4" filled={message.rating === "down"} />
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The grounding verdict, from the post-answer faithfulness check.
+ *
+ * "Grounded" is a quiet reassurance; "Review" is the one that earns trust -- it admits
+ * when the model may have stated something the sources don't back, rather than
+ * presenting every answer as equally certain.
+ */
+function GroundingBadge({ faithfulness }: { faithfulness: Faithfulness }) {
+  const [open, setOpen] = useState(false);
+
+  if (faithfulness.grounded) {
+    return (
+      <div className="mt-2.5 inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="m5 12.5 4.5 4.5L19 7" />
+        </svg>
+        Every claim is backed by the sources
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2.5">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 transition hover:bg-amber-100 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/50"
+      >
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 9v4M12 17h.01M10.3 4.3 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z" />
+        </svg>
+        {faithfulness.unsupported.length} claim
+        {faithfulness.unsupported.length === 1 ? "" : "s"} may not be fully supported
+      </button>
+      {open && (
+        <ul className="ka-enter mt-2 space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900/40 dark:bg-amber-950/20">
+          {faithfulness.unsupported.map((claim, i) => (
+            <li
+              key={i}
+              className="flex gap-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200/90"
+            >
+              <span className="text-amber-400">•</span>
+              <span>{claim}</span>
+            </li>
+          ))}
+          <li className="pt-1 text-[11px] text-amber-700/70 dark:text-amber-300/50">
+            These statements couldn't be matched to the retrieved passages. Treat them
+            with extra care, or check the sources above.
+          </li>
+        </ul>
+      )}
     </div>
   );
 }

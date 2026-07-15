@@ -180,6 +180,63 @@ export function LayersIcon({ className = "h-4 w-4" }: IconProps) {
   );
 }
 
+export function GaugeIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...stroke} className={className}>
+      <path d="M4 18a8 8 0 1 1 16 0" />
+      <path d="M12 18l3.5-5" />
+      <circle cx="12" cy="18" r="1.2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function ChartIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...stroke} className={className}>
+      <path d="M4 4v15.5a.5.5 0 0 0 .5.5H20" />
+      <rect x="7.5" y="11" width="2.6" height="6" rx="0.6" />
+      <rect x="12" y="8" width="2.6" height="9" rx="0.6" />
+      <rect x="16.5" y="13" width="2.6" height="4" rx="0.6" />
+    </svg>
+  );
+}
+
+export function ThumbUpIcon({ className = "h-4 w-4", filled = false }: IconProps & { filled?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M7 10.5V20H4.5a1 1 0 0 1-1-1v-7.5a1 1 0 0 1 1-1H7z" />
+      <path d="M7 10.5l4-6.2a2 2 0 0 1 2.7 2.7L12.5 10h5.2a2 2 0 0 1 2 2.4l-1.2 6A2 2 0 0 1 16.5 20H7" />
+    </svg>
+  );
+}
+
+export function ThumbDownIcon({ className = "h-4 w-4", filled = false }: IconProps & { filled?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M17 13.5V4h2.5a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H17z" />
+      <path d="M17 13.5l-4 6.2a2 2 0 0 1-2.7-2.7l1.2-3H6.3a2 2 0 0 1-2-2.4l1.2-6A2 2 0 0 1 7.5 4H17" />
+    </svg>
+  );
+}
+
 export function EyeIcon({ className = "h-4 w-4" }: IconProps) {
   return (
     <svg {...stroke} className={className}>

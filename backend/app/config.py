@@ -78,6 +78,43 @@ class Settings(BaseSettings):
     retrieval_dense_floor: float = 0.35
     retrieval_lexical_floor: float = 0.05
 
+    # Reranking: a second, sharper pass over the shortlist.
+    #
+    # Hybrid + RRF is good at RECALL (getting the right passage into the top ~15) but
+    # blunt at PRECISION (ordering those 15 well) -- RRF only sees rank, not how well a
+    # passage answers THIS question. A reranker reads the query and each passage
+    # together and scores their actual relevance, then we keep the best few.
+    #
+    # It runs ONLY when we are going to answer -- never on a refusal -- so the "no model
+    # is called when we abstain" guarantee is untouched (see search.py).
+    rerank_enabled: bool = True
+    rerank_model: str = "gpt-4o-mini"  # cheap + fast; quality barely differs here
+    rerank_input: int = 15  # shortlist size handed to the reranker
+    rerank_passage_chars: int = 700  # truncate each passage for the rerank prompt only
+
+    # Conversational query rewriting. A follow-up like "and the price?" carries no
+    # subject, so it retrieves nothing on its own. Before searching, we rewrite it into
+    # a standalone query using the recent turns -- but only the SEARCH sees the rewrite;
+    # generation still gets the user's real words. Skipped on the first message.
+    query_rewrite_enabled: bool = True
+    query_rewrite_model: str = "gpt-4o-mini"
+
+    # Faithfulness check. After the answer is written, a second pass checks that every
+    # claim is actually supported by the retrieved passages, and flags any that aren't.
+    # This gates GENERATION the way the abstention floor gates RETRIEVAL -- honesty at
+    # both ends. Most valuable on providers without native citations (OpenAI).
+    faithfulness_enabled: bool = True
+    faithfulness_model: str = "gpt-4o-mini"
+
+    # Multi-hop retrieval. A planner decomposes a multi-part question into a few
+    # independent sub-queries, each retrieved in parallel and merged. When on, it also
+    # does the follow-up rewriting (one planning call resolves references AND splits).
+    # Refusal is still decided on the COMBINED evidence, so the honesty guarantee holds.
+    multihop_enabled: bool = True
+    multihop_max_subqueries: int = 3  # bound on the plan; most questions use 1
+    multihop_per_hop: int = 5  # passages each hop contributes before merging
+    multihop_max_context: int = 10  # cap on the merged passage set handed to the model
+
     cors_origins: list[str] = ["http://localhost:5173"]
 
 

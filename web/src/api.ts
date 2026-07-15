@@ -57,11 +57,14 @@ export interface Citation {
   verified?: boolean;
 }
 
+export type Rating = "up" | "down" | null;
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
   abstained: boolean;
+  rating?: Rating;
   created_at: string;
   citations: Citation[];
 }
@@ -82,6 +85,59 @@ export interface Tenant {
   name: string;
   voice_prompt: string;
   abstention_message: string;
+}
+
+export interface EvalCaseResult {
+  question: string;
+  expect: string | null;
+  hit: boolean | null;
+  abstained: boolean;
+  best_dense: number;
+  best_lexical: number;
+  retrieved: string[];
+  verdict: "ok" | "miss" | "wrongly_refused" | "leaked";
+}
+
+export interface EvalResult {
+  counts: { total: number; answerable: number; unanswerable: number };
+  current_floor: number;
+  lexical_floor: number;
+  metrics: {
+    recall: number;
+    recall_n: number;
+    wrongly_refused: number;
+    wrongly_refused_n: number;
+    correctly_refused: number;
+    correctly_refused_n: number;
+  };
+  recommended_floor: number | null;
+  sweep: {
+    floor: number;
+    answered_ok: number;
+    wrongly_refused: number;
+    correctly_refused: number;
+    is_current: boolean;
+  }[];
+  cases: EvalCaseResult[];
+}
+
+export interface Analytics {
+  days: number;
+  summary: {
+    questions: number;
+    answered: number;
+    refused: number;
+    abstention_rate: number;
+    active_users: number;
+    thumbs_up: number;
+    thumbs_down: number;
+    satisfaction: number | null;
+  };
+  series: { day: string; questions: number; refused: number }[];
+  top_documents: { document_id: string; filename: string; answers: number }[];
+  unused_documents: { document_id: string; filename: string }[];
+  content_gaps: { question: string; times: number; last_at: string }[];
+  disliked_answers: { message_id: string; question: string; answer: string; at: string }[];
 }
 
 export interface SystemPromptPreview {
@@ -241,6 +297,20 @@ export const Api = {
   deleteDocument: (id: string) => api<void>(`/api/documents/${id}`, { method: "DELETE" }),
   reingestDocument: (id: string) => api<Doc>(`/api/documents/${id}/reingest`, { method: "POST" }),
 
+  analytics: (days: number) => api<Analytics>(`/api/analytics?days=${days}`),
+
+  rateMessage: (messageId: string, rating: Rating) =>
+    api<void>(`/api/messages/${messageId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ rating }),
+    }),
+
+  evaluate: (cases: { question: string; expect: string | null }[]) =>
+    api<EvalResult>("/api/retrieval/evaluate", {
+      method: "POST",
+      body: JSON.stringify({ cases }),
+    }),
+
   conversations: () => api<Conversation[]>("/api/conversations"),
   conversation: (id: string) => api<ConversationDetail>(`/api/conversations/${id}`),
   createConversation: (categoryId: string | null) =>
@@ -252,10 +322,43 @@ export const Api = {
     api<void>(`/api/conversations/${id}`, { method: "DELETE" }),
 };
 
+export interface TracePassage {
+  filename: string;
+  page_no: number | null;
+  document_id: string;
+  dense_sim: number;
+  lexical_score: number;
+  rerank_score: number | null;
+  snippet: string;
+}
+
+export interface RetrievalTrace {
+  abstain: boolean;
+  reason: string;
+  reranked: boolean;
+  best_dense: number;
+  best_lexical: number;
+  dense_floor: number;
+  lexical_floor: number;
+  passages: TracePassage[];
+  // Present only when a follow-up was rewritten into a standalone search query.
+  search_query?: string;
+  // Present only when a compound question was split into several sub-searches.
+  hops?: { query: string; abstain: boolean; best_dense: number; passages: number }[];
+}
+
+export interface Faithfulness {
+  grounded: boolean;
+  unsupported: string[];
+}
+
 export interface StreamHandlers {
   onMeta?: (meta: { provider: string; model: string; verified_citations: boolean }) => void;
+  onStatus?: (stage: string, label: string) => void;
+  onRetrieval?: (trace: RetrievalTrace) => void;
   onToken: (text: string) => void;
   onCitation: (citation: Citation) => void;
+  onFaithfulness?: (f: Faithfulness) => void;
   onAbstained: (reason: string) => void;
   onDone: (info: { message_id: string; abstained: boolean }) => void;
   onError: (message: string) => void;
@@ -309,11 +412,21 @@ export async function askStream(
         case "meta":
           handlers.onMeta?.(event);
           break;
+        case "status":
+          console.log("[sse status]", event.stage, event.label);
+          handlers.onStatus?.(event.stage, event.label);
+          break;
+        case "retrieval":
+          handlers.onRetrieval?.(event);
+          break;
         case "token":
           handlers.onToken(event.text);
           break;
         case "citation":
           handlers.onCitation(event);
+          break;
+        case "faithfulness":
+          handlers.onFaithfulness?.(event);
           break;
         case "abstained":
           handlers.onAbstained(event.reason);

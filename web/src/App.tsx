@@ -8,6 +8,7 @@ import Login from "./pages/Login";
 import Chat from "./pages/Chat";
 import AIConfig from "./pages/AIConfig";
 import Settings from "./pages/Settings";
+import Insights from "./pages/Insights";
 import type { ReactNode } from "react";
 
 function Booting() {
@@ -62,6 +63,14 @@ export default function App() {
           element={
             <Protected adminOnly>
               <AIConfig />
+            </Protected>
+          }
+        />
+        <Route
+          path="/insights"
+          element={
+            <Protected adminOnly>
+              <Insights />
             </Protected>
           }
         />

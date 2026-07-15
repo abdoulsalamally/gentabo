@@ -1,5 +1,5 @@
 import { NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
-import { BRAND, BotIcon, CogIcon, GentaboMark, TrashIcon } from "../brand";
+import { BRAND, BotIcon, ChartIcon, CogIcon, GentaboMark, TrashIcon } from "../brand";
 import { useAuth } from "../auth";
 import { useConversations } from "../store/conversations";
 
@@ -77,7 +77,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </select>
       </div>
 
-      <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
+      <nav className="sidebar-scroll flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
         {loading ? (
           <div className="space-y-2 px-1 py-2">
             {[0, 1, 2, 3].map((i) => (
@@ -124,6 +124,13 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       {me?.role === "admin" && (
         <div className="space-y-1 border-t border-white/5 p-3">
+          <SectionLink
+            to="/insights"
+            icon={<ChartIcon className="h-4 w-4" />}
+            title="Insights"
+            subtitle="Usage and content gaps"
+            onNavigate={onNavigate}
+          />
           <SectionLink
             to="/ai-config"
             icon={<BotIcon className="h-4 w-4" />}

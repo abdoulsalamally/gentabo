@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -14,7 +15,11 @@ from app.generation.base import CitationEvent, TextDelta, Turn, Usage
 from app.generation.factory import citation_instructions, get_generator
 from app.generation.prompting import compose_system_prompt
 from app.models import Chunk, Conversation, Message, MessageCitation, Tenant
-from app.retrieval.search import hybrid_search
+from app.generation.faithfulness import check_faithfulness
+from app.retrieval.multihop import multi_hop_search
+from app.retrieval.plan import plan_queries, should_plan
+from app.retrieval.rewrite import rewrite_query
+from app.retrieval.search import result_trace
 from app.schemas import (
     AskRequest,
     ConversationCreate,
@@ -33,6 +38,11 @@ HISTORY_TURNS = 8  # trailing turns replayed to the model
 
 def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
+
+
+def _status(stage: str, label: str) -> str:
+    """A live progress beat, so the UI can narrate the pipeline instead of hanging."""
+    return _sse({"type": "status", "stage": stage, "label": label})
 
 
 @router.post("", response_model=ConversationOut, status_code=status.HTTP_201_CREATED)
@@ -101,6 +111,7 @@ async def get_conversation(
                 role=m.role,  # type: ignore[arg-type]
                 content=m.content,
                 abstained=m.abstained,
+                rating=m.rating,  # type: ignore[arg-type]
                 created_at=m.created_at,
                 citations=[
                     CitationOut.model_validate(c) for c in by_message.get(m.id, [])
@@ -153,6 +164,11 @@ async def ask(
         # under load with "operation on closed connection".
         async with SessionLocal() as session:
             try:
+                # Immediately, before any database round trip -- otherwise the first
+                # thing the user sees is a few seconds of silence while we persist the
+                # question and load context (each a round trip to a possibly-distant DB).
+                yield _status("processing", "Processing your request")
+
                 tenant = await session.get(Tenant, tenant_id)
                 assert tenant is not None
 
@@ -161,12 +177,21 @@ async def ask(
                 )
                 await session.commit()
 
-                result = await hybrid_search(
-                    session,
-                    tenant_id=tenant_id,
-                    query=question,
-                    category_id=category_id,
-                )
+                # History is built BEFORE retrieval now, because the query rewriter needs
+                # it to resolve a follow-up. prior[0] is the question we just stored; drop
+                # it, and reverse into chronological order.
+                prior = (
+                    await session.execute(
+                        select(Message)
+                        .where(Message.conversation_id == conversation_id)
+                        .order_by(Message.created_at.desc())
+                        .limit(HISTORY_TURNS + 1)
+                    )
+                ).scalars().all()
+                history = [
+                    Turn(role=m.role, content=m.content)  # type: ignore[arg-type]
+                    for m in reversed(prior[1:])
+                ]
 
                 generator = get_generator()
                 yield _sse(
@@ -177,6 +202,64 @@ async def ask(
                         "verified_citations": generator.supports_verified_citations,
                     }
                 )
+
+                # Plan the retrieval -- for SEARCH ONLY. The generator still gets the
+                # user's original words plus the real history.
+                #
+                #   multi-hop on : one planning call resolves references AND decomposes a
+                #                  multi-part question into standalone sub-queries. Gated
+                #                  by should_plan() so a simple first question skips the
+                #                  ~1s planner round trip entirely.
+                #   multi-hop off: fall back to the simpler follow-up rewriter.
+                if settings.multihop_enabled and should_plan(question, history):
+                    yield _status("planning", "Understanding your question")
+                    queries = await plan_queries(question, history)
+                elif settings.query_rewrite_enabled and history:
+                    queries = [await rewrite_query(question, history)]
+                else:
+                    queries = [question]
+
+                yield _status("searching", "Searching the knowledge base")
+
+                # Run the search as a task and drain its stage updates (the "reranking"
+                # beat happens inside it) onto the stream, so the UI narrates progress
+                # instead of hanging on a single spinner. multi_hop_search opens its own
+                # sessions per hop, so it never touches the request session.
+                stage_q: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
+
+                async def _emit(stage: str, label: str) -> None:
+                    await stage_q.put((stage, label))
+
+                search_task = asyncio.create_task(
+                    multi_hop_search(
+                        tenant_id=tenant_id,
+                        queries=queries,
+                        category_id=category_id,
+                        on_status=_emit,
+                    )
+                )
+                last_stage = "searching"
+                while not search_task.done():
+                    try:
+                        stage, label = await asyncio.wait_for(stage_q.get(), timeout=0.15)
+                    except TimeoutError:
+                        continue
+                    if stage != last_stage:  # collapse duplicate beats from parallel hops
+                        last_stage = stage
+                        yield _status(stage, label)
+                result, hops = search_task.result()
+
+                # "Show your work": the retrieval trace, sent before the answer. It is
+                # the evidence behind the answer -- what was retrieved, each passage's
+                # scores, whether the reranker ran, and why we did or didn't abstain.
+                trace = result_trace(result)
+                if len(hops) > 1:
+                    # A genuine multi-hop question: show each sub-search.
+                    trace["hops"] = hops
+                elif queries and queries[0] != question:
+                    # A single rewritten follow-up: show "you asked X, I searched Y".
+                    trace["search_query"] = queries[0]
+                yield _sse({"type": "retrieval", **trace})
 
                 # --- the honesty guarantee: refuse WITHOUT calling any model ---
                 if result.abstain:
@@ -199,19 +282,7 @@ async def ask(
                     yield _sse({"type": "done", "message_id": str(message.id), "abstained": True})
                     return
 
-                # --- history ---
-                prior = (
-                    await session.execute(
-                        select(Message)
-                        .where(Message.conversation_id == conversation_id)
-                        .order_by(Message.created_at.desc())
-                        .limit(HISTORY_TURNS + 1)
-                    )
-                ).scalars().all()
-                history = [
-                    Turn(role=m.role, content=m.content)  # type: ignore[arg-type]
-                    for m in reversed(prior[1:])  # drop the question we just stored
-                ]
+                yield _status("writing", "Writing the answer")
 
                 system = compose_system_prompt(
                     tenant.voice_prompt, citation_instructions=citation_instructions()
@@ -285,6 +356,20 @@ async def ask(
                     convo.title = question[:80]
 
                 await session.commit()
+
+                # Faithfulness runs AFTER the answer has fully streamed, so it delays no
+                # tokens -- the user has already read the answer. A moment later the
+                # grounding verdict arrives and the UI marks the answer accordingly.
+                yield _status("verifying", "Verifying the sources")
+                faith = await check_faithfulness(text, [c.content for c in result.chunks])
+                if faith is not None:
+                    yield _sse(
+                        {
+                            "type": "faithfulness",
+                            "grounded": faith.grounded,
+                            "unsupported": faith.unsupported,
+                        }
+                    )
 
                 yield _sse(
                     {
