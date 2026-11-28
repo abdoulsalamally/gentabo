@@ -15,6 +15,7 @@ from app.generation.base import CitationEvent, TextDelta, Turn, Usage
 from app.generation.factory import citation_instructions, get_generator
 from app.generation.prompting import compose_system_prompt
 from app.models import Chunk, Conversation, Message, MessageCitation, Tenant
+from app.provider_credentials import credentials_for_tenant, use_provider_credentials
 from app.generation.faithfulness import check_faithfulness
 from app.retrieval.multihop import multi_hop_search
 from app.retrieval.plan import plan_queries, should_plan
@@ -157,7 +158,16 @@ async def ask(
     if not question:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Question is empty.")
 
+    tenant = await repo.session.get(Tenant, tenant_id)
+    assert tenant is not None
+    credentials = credentials_for_tenant(tenant)
+
     async def event_stream() -> AsyncIterator[str]:
+        with use_provider_credentials(credentials):
+            async for event in _event_stream():
+                yield event
+
+    async def _event_stream() -> AsyncIterator[str]:
         # A fresh session, deliberately: the request's session is torn down when the
         # handler returns, which happens BEFORE this body is consumed. Using it here
         # is the classic streaming-endpoint bug -- it works locally and then fails

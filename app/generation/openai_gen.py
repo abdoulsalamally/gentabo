@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncIterator
+from functools import lru_cache
 
 from openai import AsyncOpenAI
 
 from app.config import settings
 from app.generation.base import Citation, CitationEvent, Event, TextDelta, Turn, Usage
 from app.generation.prompting import render_sources_block
+from app.provider_credentials import openai_api_key
 from app.retrieval.search import RetrievedChunk
 
 CITATION_INSTRUCTIONS = """\
@@ -31,16 +33,16 @@ make should carry a citation.\
 
 _MARKER = re.compile(r"\[(\d{1,2})\]")
 
-_client: AsyncOpenAI | None = None
+@lru_cache(maxsize=32)
+def _client_for_key(api_key: str) -> AsyncOpenAI:
+    return AsyncOpenAI(api_key=api_key)
 
 
 def _get_client() -> AsyncOpenAI:
-    global _client
-    if _client is None:
-        if not settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is not set.")
-        _client = AsyncOpenAI(api_key=settings.openai_api_key)
-    return _client
+    api_key = openai_api_key()
+    if not api_key:
+        raise RuntimeError("No OpenAI API key is configured for this tenant.")
+    return _client_for_key(api_key)
 
 
 class OpenAIGenerator:

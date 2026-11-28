@@ -12,12 +12,14 @@ No [1]/[2] markers to prompt for, and nothing to regex out of the prose.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from functools import lru_cache
 from typing import Any
 
 from anthropic import AsyncAnthropic
 
 from app.config import settings
 from app.generation.base import Citation, CitationEvent, Event, TextDelta, Turn, Usage
+from app.provider_credentials import anthropic_api_key
 from app.retrieval.search import RetrievedChunk
 
 # Deliberately empty: citation mechanics are handled by the API, not by asking the
@@ -25,16 +27,16 @@ from app.retrieval.search import RetrievedChunk
 # unverified citations alongside the real ones.
 CITATION_INSTRUCTIONS = ""
 
-_client: AsyncAnthropic | None = None
+@lru_cache(maxsize=32)
+def _client_for_key(api_key: str) -> AsyncAnthropic:
+    return AsyncAnthropic(api_key=api_key)
 
 
 def _get_client() -> AsyncAnthropic:
-    global _client
-    if _client is None:
-        if not settings.anthropic_api_key:
-            raise RuntimeError("ANTHROPIC_API_KEY is not set.")
-        _client = AsyncAnthropic(api_key=settings.anthropic_api_key)
-    return _client
+    api_key = anthropic_api_key()
+    if not api_key:
+        raise RuntimeError("No Anthropic API key is configured for this tenant.")
+    return _client_for_key(api_key)
 
 
 class AnthropicGenerator:

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -67,6 +67,32 @@ class TenantUpdate(BaseModel):
     # citation rules are composed in code and cannot be edited away from here.
     voice_prompt: str | None = Field(default=None, max_length=20000)
     abstention_message: str | None = Field(default=None, min_length=1, max_length=2000)
+
+
+class TenantAISettingsOut(BaseModel):
+    provider: Literal["openai", "anthropic"]
+    openai_api_key_configured: bool
+    anthropic_api_key_configured: bool
+    openai_api_key_saved: bool
+    anthropic_api_key_saved: bool
+
+
+class TenantAISettingsUpdate(BaseModel):
+    provider: Literal["openai", "anthropic"]
+    openai_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=500)
+    anthropic_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=500)
+    clear_openai_api_key: bool = False
+    clear_anthropic_api_key: bool = False
+
+    @field_validator("openai_api_key", "anthropic_api_key")
+    @classmethod
+    def strip_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        normalized = value.get_secret_value().strip()
+        if not normalized:
+            raise ValueError("API keys cannot be blank.")
+        return SecretStr(normalized)
 
 
 class SystemPromptPreview(BaseModel):

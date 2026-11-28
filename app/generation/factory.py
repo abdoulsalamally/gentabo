@@ -1,11 +1,11 @@
-from app.config import settings
 from app.generation import anthropic_gen, openai_gen
 from app.generation.base import Generator
+from app.provider_credentials import llm_provider
 
 
 def get_generator(provider: str | None = None) -> Generator:
-    """Resolve the configured LLM provider. Switching is an env var, not a rewrite."""
-    name = (provider or settings.llm_provider).lower()
+    """Resolve the current tenant's configured LLM provider."""
+    name = (provider or llm_provider()).lower()
 
     if name == "openai":
         return openai_gen.OpenAIGenerator()
@@ -17,7 +17,7 @@ def get_generator(provider: str | None = None) -> Generator:
 
 def citation_instructions(provider: str | None = None) -> str:
     """Anthropic needs none -- the API emits citations itself."""
-    name = (provider or settings.llm_provider).lower()
+    name = (provider or llm_provider()).lower()
     if name == "openai":
         return openai_gen.CITATION_INSTRUCTIONS
     return anthropic_gen.CITATION_INSTRUCTIONS

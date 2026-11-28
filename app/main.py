@@ -101,13 +101,8 @@ async def health() -> dict[str, str]:
 
 
 # --------------------------------------------------------------------------
-# Serve the built frontend from the same origin, when it is present.
-#
-# In production the React bundle is baked into this image (see the root
-# Dockerfile). Serving it here rather than as a separate site means one domain,
-# one certificate, no CORS, and no VITE_API_URL to configure -- the app's existing
-# relative "/api/..." calls just work. In development STATIC_DIR does not exist and
-# this block is skipped, so Vite keeps serving the frontend with its dev proxy.
+# Optionally serve a SPA bundle when STATIC_DIR is provided. Production frontend
+# assets are hosted on Vercel, so the Dokploy API image does not include them.
 # --------------------------------------------------------------------------
 _static = Path(settings.static_dir)
 

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from pathlib import Path
@@ -9,12 +10,30 @@ from app.ingest.chunker import chunk_blocks
 from app.ingest.embeddings import embed_texts
 from app.ingest.extract import Block, extract
 from app.ingest.ocr import ocr_image, ocr_pdf_pages
-from app.models import Chunk, Document
+from app.models import Chunk, Document, Tenant
+from app.provider_credentials import credentials_for_tenant, use_provider_credentials
 
 logger = logging.getLogger(__name__)
+_ingestion_semaphore = asyncio.Semaphore(1)
 
 
 async def ingest_document(document_id: uuid.UUID) -> None:
+    async with _ingestion_semaphore:
+        async with SessionLocal() as session:
+            doc = await session.get(Document, document_id)
+            if doc is None:
+                logger.error("Document %s vanished before ingestion", document_id)
+                return
+            tenant = await session.get(Tenant, doc.tenant_id)
+            if tenant is None:
+                raise RuntimeError(f"Tenant {doc.tenant_id} for document {document_id} is missing.")
+            credentials = credentials_for_tenant(tenant)
+
+        with use_provider_credentials(credentials):
+            await _ingest_document(document_id)
+
+
+async def _ingest_document(document_id: uuid.UUID) -> None:
     """Parse, OCR if needed, chunk, embed and store a document.
 
     Runs as a background task, so it owns its own session -- the request's session is
