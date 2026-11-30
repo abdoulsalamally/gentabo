@@ -7,11 +7,13 @@ os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost/test")
 from app.config import settings
 from app.models import Tenant
 from app.provider_credentials import (
+    ProviderCredentials,
     anthropic_api_key,
     credentials_for_tenant,
     decrypt_api_key,
     encrypt_api_key,
     llm_provider,
+    missing_api_keys,
     openai_api_key,
     use_provider_credentials,
 )
@@ -58,6 +60,36 @@ class ProviderCredentialTests(unittest.TestCase):
 
         self.assertNotIn("api-key-secret", result)
         self.assertIn('"openai_api_key_configured":true', result)
+
+    def test_readiness_requires_openai_and_selected_answer_provider(self) -> None:
+        self.assertEqual(
+            missing_api_keys(ProviderCredentials("openai", "", "")),
+            ("OpenAI",),
+        )
+        self.assertEqual(
+            missing_api_keys(ProviderCredentials("anthropic", "openai-key", "")),
+            ("Anthropic",),
+        )
+        self.assertEqual(
+            missing_api_keys(ProviderCredentials("anthropic", "openai-key", "anthropic-key")),
+            (),
+        )
+
+    def test_document_work_only_requires_openai_embedding_key(self) -> None:
+        self.assertEqual(
+            missing_api_keys(
+                ProviderCredentials("anthropic", "openai-key", ""),
+                require_answer_provider=False,
+            ),
+            (),
+        )
+        self.assertEqual(
+            missing_api_keys(
+                ProviderCredentials("openai", "", ""),
+                require_answer_provider=False,
+            ),
+            ("OpenAI",),
+        )
 
 
 if __name__ == "__main__":

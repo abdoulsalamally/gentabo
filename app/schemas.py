@@ -110,6 +110,13 @@ class TenantAISettingsOut(BaseModel):
     anthropic_api_key_saved: bool
 
 
+class TenantAIReadinessOut(BaseModel):
+    provider: Literal["openai", "anthropic"]
+    openai_api_key_configured: bool
+    anthropic_api_key_configured: bool
+    ready: bool
+
+
 class TenantAISettingsUpdate(BaseModel):
     provider: Literal["openai", "anthropic"]
     openai_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=500)

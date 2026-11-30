@@ -25,6 +25,21 @@ class ProviderCredentials:
     anthropic_api_key: str
 
 
+def missing_api_keys(
+    credentials: ProviderCredentials, *, require_answer_provider: bool = True
+) -> tuple[str, ...]:
+    missing: list[str] = []
+    if not credentials.openai_api_key:
+        missing.append("OpenAI")
+    if (
+        require_answer_provider
+        and credentials.provider == "anthropic"
+        and not credentials.anthropic_api_key
+    ):
+        missing.append("Anthropic")
+    return tuple(missing)
+
+
 _current_credentials: contextvars.ContextVar[ProviderCredentials | None] = (
     contextvars.ContextVar("tenant_provider_credentials", default=None)
 )

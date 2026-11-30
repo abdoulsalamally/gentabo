@@ -6,11 +6,14 @@ from app.generation.factory import citation_instructions, get_generator
 from app.generation.prompting import GROUNDING_RULES, compose_system_prompt
 from app.models import Tenant
 from app.provider_credentials import (
+    ProviderCredentials,
     credentials_for_tenant,
     encrypt_api_key,
+    missing_api_keys,
     use_provider_credentials,
 )
 from app.schemas import (
+    TenantAIReadinessOut,
     SystemPromptPreview,
     TenantAISettingsOut,
     TenantAISettingsUpdate,
@@ -19,6 +22,16 @@ from app.schemas import (
 )
 
 router = APIRouter(prefix="/api/tenant", tags=["tenant"])
+
+
+def _readiness(credentials: ProviderCredentials) -> TenantAIReadinessOut:
+    missing = missing_api_keys(credentials)
+    return TenantAIReadinessOut(
+        provider=credentials.provider,
+        openai_api_key_configured=bool(credentials.openai_api_key),
+        anthropic_api_key_configured=bool(credentials.anthropic_api_key),
+        ready=not missing,
+    )
 
 
 @router.get("", response_model=TenantOut)
@@ -43,6 +56,13 @@ async def update_tenant(body: TenantUpdate, admin: AdminUser, session: SessionDe
     await session.commit()
     await session.refresh(tenant)
     return tenant
+
+
+@router.get("/ai-readiness", response_model=TenantAIReadinessOut)
+async def get_ai_readiness(user: CurrentUser, session: SessionDep) -> TenantAIReadinessOut:
+    tenant = await session.get(Tenant, user.tenant_id)
+    assert tenant is not None
+    return _readiness(credentials_for_tenant(tenant))
 
 
 @router.get("/ai-settings", response_model=TenantAISettingsOut)
@@ -88,15 +108,12 @@ async def update_ai_settings(
         tenant.anthropic_api_key_encrypted = encrypted_anthropic_key
 
     credentials = credentials_for_tenant(tenant)
-    if not credentials.openai_api_key:
+    missing = missing_api_keys(credentials)
+    if missing:
+        missing_labels = " and ".join(f"{key} API key" for key in missing)
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "An OpenAI API key is required for document embeddings and retrieval.",
-        )
-    if credentials.provider == "anthropic" and not credentials.anthropic_api_key:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "An Anthropic API key is required when Claude is selected.",
+            f"Configure the {missing_labels} before using AI features.",
         )
 
     await session.commit()

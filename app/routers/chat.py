@@ -15,7 +15,11 @@ from app.generation.base import CitationEvent, TextDelta, Turn, Usage
 from app.generation.factory import citation_instructions, get_generator
 from app.generation.prompting import compose_system_prompt
 from app.models import Chunk, Conversation, Message, MessageCitation, Tenant
-from app.provider_credentials import credentials_for_tenant, use_provider_credentials
+from app.provider_credentials import (
+    credentials_for_tenant,
+    missing_api_keys,
+    use_provider_credentials,
+)
 from app.generation.faithfulness import check_faithfulness
 from app.retrieval.multihop import multi_hop_search
 from app.retrieval.plan import plan_queries, should_plan
@@ -161,6 +165,13 @@ async def ask(
     tenant = await repo.session.get(Tenant, tenant_id)
     assert tenant is not None
     credentials = credentials_for_tenant(tenant)
+    missing = missing_api_keys(credentials)
+    if missing:
+        missing_labels = " and ".join(f"{key} API key" for key in missing)
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Configure the {missing_labels} in Settings before asking questions.",
+        )
 
     async def event_stream() -> AsyncIterator[str]:
         with use_provider_credentials(credentials):
