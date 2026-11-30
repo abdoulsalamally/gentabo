@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     credential_encryption_key: str = ""
 
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_starttls: bool = True
+    smtp_use_ssl: bool = False
+    frontend_url: str = ""
+
     # Which LLM answers. Swapping this is an env var, not a code change.
     #
     # The abstention guarantee does NOT depend on this -- retrieval refuses

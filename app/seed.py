@@ -1,7 +1,7 @@
-"""Bootstrap the first tenant and its administrator.
+"""Bootstrap a tenant and its administrator from the command line.
 
-There is no self-signup by design, so the very first account has to come from
-somewhere outside the API. Run once per tenant:
+Self-service signup is available in the frontend. This remains useful for private
+deployments, pre-creating tenants, or recovering an administrator account:
 
     docker compose exec api python -m app.seed --tenant "Acme" --email me@acme.com
 """
