@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     smtp_use_ssl: bool = False
     frontend_url: str = ""
 
-    # Which LLM answers. Swapping this is an env var, not a code change.
+    # Fallback for code paths without tenant-scoped provider credentials. Tenant
+    # requests use Anthropic when an Anthropic key is configured; otherwise OpenAI.
     #
     # The abstention guarantee does NOT depend on this -- retrieval refuses
     # unanswerable questions before any model is called.

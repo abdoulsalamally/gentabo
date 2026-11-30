@@ -17,18 +17,24 @@ from app.provider_credentials import (
     openai_api_key,
     use_provider_credentials,
 )
-from app.schemas import TenantAISettingsOut
+from app.schemas import TenantAISettingsOut, TenantAISettingsUpdate
 
 
 class ProviderCredentialTests(unittest.TestCase):
     def setUp(self) -> None:
         self.previous_key = settings.credential_encryption_key
+        self.previous_openai_key = settings.openai_api_key
+        self.previous_anthropic_key = settings.anthropic_api_key
         settings.credential_encryption_key = (
             "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
         )
+        settings.openai_api_key = ""
+        settings.anthropic_api_key = ""
 
     def tearDown(self) -> None:
         settings.credential_encryption_key = self.previous_key
+        settings.openai_api_key = self.previous_openai_key
+        settings.anthropic_api_key = self.previous_anthropic_key
 
     def test_api_keys_are_encrypted_and_tenant_scoped(self) -> None:
         first = Tenant(id=uuid.uuid4(), name="First", llm_provider="anthropic")
@@ -90,6 +96,41 @@ class ProviderCredentialTests(unittest.TestCase):
             ),
             ("OpenAI",),
         )
+
+    def test_anthropic_key_automatically_selects_answer_provider(self) -> None:
+        tenant = Tenant(
+            id=uuid.uuid4(),
+            name="Automatic provider",
+            llm_provider="openai",
+        )
+        tenant.openai_api_key_encrypted = encrypt_api_key("openai-key")
+        tenant.anthropic_api_key_encrypted = encrypt_api_key("anthropic-key")
+
+        credentials = credentials_for_tenant(tenant)
+
+        self.assertEqual(credentials.provider, "anthropic")
+        self.assertEqual(credentials.openai_api_key, "openai-key")
+        self.assertEqual(credentials.anthropic_api_key, "anthropic-key")
+
+    def test_openai_remains_default_without_anthropic_key(self) -> None:
+        tenant = Tenant(
+            id=uuid.uuid4(),
+            name="OpenAI default",
+            llm_provider="anthropic",
+        )
+        tenant.openai_api_key_encrypted = encrypt_api_key("openai-key")
+
+        credentials = credentials_for_tenant(tenant)
+
+        self.assertEqual(credentials.provider, "openai")
+
+    def test_legacy_provider_selection_field_is_ignored(self) -> None:
+        body = TenantAISettingsUpdate(
+            openai_api_key="openai-key",
+            provider="anthropic",
+        )
+        self.assertEqual(body.openai_api_key.get_secret_value(), "openai-key")
+        self.assertNotIn("provider", body.model_dump())
 
 
 if __name__ == "__main__":

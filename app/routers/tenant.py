@@ -96,7 +96,6 @@ async def update_ai_settings(
     except RuntimeError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
 
-    tenant.llm_provider = body.provider
     if body.clear_openai_api_key:
         tenant.openai_api_key_encrypted = None
     elif encrypted_openai_key is not None:
@@ -108,6 +107,7 @@ async def update_ai_settings(
         tenant.anthropic_api_key_encrypted = encrypted_anthropic_key
 
     credentials = credentials_for_tenant(tenant)
+    tenant.llm_provider = credentials.provider
     missing = missing_api_keys(credentials)
     if missing:
         missing_labels = " and ".join(f"{key} API key" for key in missing)

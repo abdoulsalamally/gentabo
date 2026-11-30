@@ -20,7 +20,9 @@ in Dokploy. Public signup requires `FRONTEND_URL` and SMTP configuration:
 For port 587, use `SMTP_STARTTLS=true` and `SMTP_USE_SSL=false`; for port 465,
 use `SMTP_STARTTLS=false` and `SMTP_USE_SSL=true`.
 `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are optional shared fallback keys; tenant
-admins can configure their own encrypted keys in Settings.
+admins can configure their own encrypted keys in Settings. OpenAI is used by default
+and remains required for embeddings. Saving an Anthropic key automatically switches
+answer generation to Claude.
 
 Generate the stable encryption key once:
 
@@ -29,7 +31,7 @@ python -c "import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_b
 ```
 
 Do not rotate it without decrypting and re-encrypting tenant credentials first.
-OpenAI must be available for embeddings even when Claude is selected for answers.
+OpenAI must be available for embeddings even when Claude is active for answers.
 
 Migrations run automatically on container startup. Anyone can create an organization
 from the public signup page; its first user becomes the administrator after verifying

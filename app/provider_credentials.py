@@ -81,15 +81,15 @@ def decrypt_api_key(value: str | None) -> str | None:
 
 
 def credentials_for_tenant(tenant: Tenant) -> ProviderCredentials:
-    provider = (tenant.llm_provider or settings.llm_provider).lower()
-    if provider not in ("openai", "anthropic"):
-        raise RuntimeError(f"Unknown LLM provider {provider!r}.")
+    openai_key = decrypt_api_key(tenant.openai_api_key_encrypted) or settings.openai_api_key
+    anthropic_key = (
+        decrypt_api_key(tenant.anthropic_api_key_encrypted) or settings.anthropic_api_key
+    )
+    provider: Provider = "anthropic" if anthropic_key else "openai"
     return ProviderCredentials(
         provider=provider,
-        openai_api_key=decrypt_api_key(tenant.openai_api_key_encrypted)
-        or settings.openai_api_key,
-        anthropic_api_key=decrypt_api_key(tenant.anthropic_api_key_encrypted)
-        or settings.anthropic_api_key,
+        openai_api_key=openai_key,
+        anthropic_api_key=anthropic_key,
     )
 
 
