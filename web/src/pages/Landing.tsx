@@ -437,13 +437,68 @@ export default function Landing() {
         </div>
       </section>
 
-      <footer className="border-t border-slate-200 py-8 dark:border-slate-800">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 text-sm text-slate-400 sm:px-8 dark:text-slate-600">
-          <span className="flex items-center gap-2">
-            <GentaboMark className="h-4 w-4" />
-            {BRAND.name}
-          </span>
-          <span>{BRAND.tagline}</span>
+      <footer className="border-t border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/30">
+        <div className="mx-auto max-w-6xl px-5 py-12 sm:px-8">
+          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.5fr_0.8fr_1fr]">
+            <div>
+              <a href="#top" className="inline-flex items-center gap-2 text-slate-900 dark:text-white">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900">
+                  <GentaboMark className="h-5 w-5" />
+                </span>
+                <span className="text-lg font-semibold tracking-tight">{BRAND.name}</span>
+              </a>
+              <p className="mt-4 max-w-sm text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+                {BRAND.longTagline} A document intelligence workspace built around evidence,
+                transparent sources, and answers that know their limits.
+              </p>
+            </div>
+
+            <div>
+              <h2 className="text-xs font-semibold tracking-widest text-slate-500 uppercase dark:text-slate-400">
+                Explore
+              </h2>
+              <nav className="mt-4 flex flex-col items-start gap-3 text-sm text-slate-600 dark:text-slate-400">
+                <a href="#how" className="transition hover:text-slate-950 dark:hover:text-white">
+                  How it works
+                </a>
+                <a href="#compare" className="transition hover:text-slate-950 dark:hover:text-white">
+                  Why Gentabo
+                </a>
+                <a href="#faq" className="transition hover:text-slate-950 dark:hover:text-white">
+                  FAQ
+                </a>
+                <Link to="/login" className="transition hover:text-slate-950 dark:hover:text-white">
+                  Sign in
+                </Link>
+              </nav>
+            </div>
+
+            <div>
+              <h2 className="text-xs font-semibold tracking-widest text-slate-500 uppercase dark:text-slate-400">
+                The creator
+              </h2>
+              <p className="mt-4 font-semibold text-slate-900 dark:text-white">
+                Abdoul Salam Ally
+              </p>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+                Software Engineer · AI &amp; RAG Systems
+              </p>
+              <a
+                href="https://github.com/abdoulsalamally"
+                target="_blank"
+                rel="noreferrer"
+                className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-slate-700 transition hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-400"
+              >
+                GitHub profile
+                <span aria-hidden>↗</span>
+              </a>
+            </div>
+          </div>
+
+          <div className="mt-10 flex flex-col gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:text-slate-500">
+            <span>© {new Date().getFullYear()} {BRAND.name}. All rights reserved.</span>
+            <span>{BRAND.tagline}</span>
+          </div>
         </div>
       </footer>
     </div>
