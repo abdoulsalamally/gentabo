@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from pathlib import Path
@@ -9,12 +10,35 @@ from app.ingest.chunker import chunk_blocks
 from app.ingest.embeddings import embed_texts
 from app.ingest.extract import Block, extract
 from app.ingest.ocr import ocr_image, ocr_pdf_pages
-from app.models import Chunk, Document
+from app.models import Chunk, Document, Tenant
+from app.provider_credentials import credentials_for_tenant, use_provider_credentials
+from app.provider_errors import (
+    is_provider_error,
+    log_provider_error,
+    provider_error_message,
+)
 
 logger = logging.getLogger(__name__)
+_ingestion_semaphore = asyncio.Semaphore(1)
 
 
 async def ingest_document(document_id: uuid.UUID) -> None:
+    async with _ingestion_semaphore:
+        async with SessionLocal() as session:
+            doc = await session.get(Document, document_id)
+            if doc is None:
+                logger.error("Document %s vanished before ingestion", document_id)
+                return
+            tenant = await session.get(Tenant, doc.tenant_id)
+            if tenant is None:
+                raise RuntimeError(f"Tenant {doc.tenant_id} for document {document_id} is missing.")
+            credentials = credentials_for_tenant(tenant)
+
+        with use_provider_credentials(credentials):
+            await _ingest_document(document_id)
+
+
+async def _ingest_document(document_id: uuid.UUID) -> None:
     """Parse, OCR if needed, chunk, embed and store a document.
 
     Runs as a background task, so it owns its own session -- the request's session is
@@ -106,6 +130,13 @@ async def ingest_document(document_id: uuid.UUID) -> None:
             doc = await session.get(Document, document_id)
             if doc is not None:
                 doc.status = "failed"
-                doc.error = str(exc)[:2000]
+                doc.error = (
+                    provider_error_message(exc, provider="openai")
+                    if is_provider_error(exc)
+                    else str(exc)[:2000]
+                )
                 await session.commit()
-            logger.exception("Ingestion failed for %s", document_id)
+            if is_provider_error(exc):
+                log_provider_error(logger, f"Ingestion failed for {document_id}", exc)
+            else:
+                logger.exception("Ingestion failed for %s", document_id)

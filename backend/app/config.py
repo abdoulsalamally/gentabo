@@ -12,7 +12,6 @@ EMBEDDING_DIM = 1536
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
     # Required. Paste the Neon connection string verbatim -- db.normalize_database_url
     # handles the driver prefix and the sslmode parameter asyncpg won't accept.
     database_url: str
@@ -24,8 +23,19 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str = ""
     openai_api_key: str = ""
+    credential_encryption_key: str = ""
 
-    # Which LLM answers. Swapping this is an env var, not a code change.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_starttls: bool = True
+    smtp_use_ssl: bool = False
+    frontend_url: str = ""
+
+    # Fallback for code paths without tenant-scoped provider credentials. Tenant
+    # requests use Anthropic when an Anthropic key is configured; otherwise OpenAI.
     #
     # The abstention guarantee does NOT depend on this -- retrieval refuses
     # unanswerable questions before any model is called.
@@ -48,14 +58,13 @@ class Settings(BaseSettings):
     # document never pays for it.
     ocr_model: str = "gpt-4o"
     ocr_max_pages: int = 40  # a guard against someone uploading a 900-page scan
-    ocr_concurrency: int = 5  # pages are independent; serial OCR of a long scan hangs
+    ocr_concurrency: int = 2  # bound simultaneous page renders and OCR requests
 
     # Uploaded originals. In production this MUST point at a mounted volume, or the
     # files vanish on every redeploy and re-ingestion silently breaks.
     storage_dir: str = "./storage"
 
-    # The built frontend. Present in the production image, absent in development
-    # (where Vite serves it), so the SPA mount is skipped locally.
+    # Optional SPA assets; production frontend is hosted separately on Vercel.
     static_dir: str = "./static"
 
     retrieval_candidates: int = 30  # per search arm, before fusion

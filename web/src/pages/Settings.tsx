@@ -1,16 +1,167 @@
 import { useEffect, useState } from "react";
-import { Api, type Role, type Tenant, type User } from "../api";
+import { Api, type Role, type Tenant, type TenantAISettings, type User } from "../api";
 import { useAuth } from "../auth";
 import { CogIcon, TrashIcon, UsersIcon } from "../brand";
 import { SkeletonRows, Spinner } from "../components/Loading";
 import { Card, Empty, ErrorNote, Page, btnCls, inputCls } from "../components/ui";
+import { useAIReadiness } from "../aiReadiness";
 
 export default function Settings() {
   return (
-    <Page title="Settings" subtitle="Who can use the assistant, and who they belong to.">
+    <Page title="Settings" subtitle="AI provider, API credentials, users, and organisation.">
+      <AIProviderSettings />
       <Users />
       <Organisation />
     </Page>
+  );
+}
+
+function AIProviderSettings() {
+  const { refresh: refreshReadiness } = useAIReadiness();
+  const [config, setConfig] = useState<TenantAISettings | null>(null);
+  const [openaiKey, setOpenaiKey] = useState("");
+  const [anthropicKey, setAnthropicKey] = useState("");
+  const [clearOpenai, setClearOpenai] = useState(false);
+  const [clearAnthropic, setClearAnthropic] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    void Api.aiSettings()
+      .then((settings) => {
+        setConfig(settings);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load AI settings."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function save() {
+    setSaving(true);
+    setError("");
+    setSaved(false);
+    try {
+      const updated = await Api.updateAISettings({
+        ...(openaiKey.trim() ? { openai_api_key: openaiKey.trim() } : {}),
+        ...(anthropicKey.trim() ? { anthropic_api_key: anthropicKey.trim() } : {}),
+        ...(clearOpenai ? { clear_openai_api_key: true } : {}),
+        ...(clearAnthropic ? { clear_anthropic_api_key: true } : {}),
+      });
+      setConfig(updated);
+      setOpenaiKey("");
+      setAnthropicKey("");
+      setClearOpenai(false);
+      setClearAnthropic(false);
+      await refreshReadiness();
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save AI settings.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <Card title="AI provider and API keys" icon={<CogIcon className="h-4 w-4" />}>
+        <SkeletonRows rows={2} />
+      </Card>
+    );
+  }
+
+  return (
+    <Card
+      title="AI provider and API keys"
+      subtitle="OpenAI is the default. Add an Anthropic key to automatically use Claude for answers."
+      icon={<CogIcon className="h-4 w-4" />}
+    >
+      <div className="space-y-4">
+        <div className="rounded-xl bg-slate-50 px-4 py-3 dark:bg-slate-800/70">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Answer provider</p>
+          <p className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
+            {config?.provider === "anthropic" ? "Claude (Anthropic)" : "OpenAI"}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            {config?.provider === "anthropic"
+              ? "Claude is active for answers. OpenAI is still required for document indexing and retrieval."
+              : "OpenAI is active for answers and document indexing. Adding an Anthropic key switches answers to Claude automatically."}
+          </p>
+        </div>
+
+        <label className="block">
+          <span className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+            <span>OpenAI API key <span className="font-normal text-slate-400">(required for indexing; default for answers)</span></span>
+            <span className={config?.openai_api_key_configured ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+              {config?.openai_api_key_configured ? "Configured" : "Not configured"}
+            </span>
+          </span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={openaiKey}
+            onChange={(event) => {
+              setOpenaiKey(event.target.value);
+              setClearOpenai(false);
+              setSaved(false);
+            }}
+            placeholder={config?.openai_api_key_configured ? "Enter a new key to replace the saved key" : "sk-..."}
+            className={`w-full ${inputCls}`}
+          />
+          {config?.openai_api_key_saved && (
+            <button type="button" onClick={() => setClearOpenai(!clearOpenai)} className="mt-1.5 text-xs text-red-600 hover:underline dark:text-red-400">
+              {clearOpenai ? "Keep saved OpenAI key" : "Remove saved OpenAI key"}
+            </button>
+          )}
+        </label>
+
+        <label className="block">
+          <span className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+            <span>Anthropic API key <span className="font-normal text-slate-400">(optional; enables Claude answers)</span></span>
+            <span className={config?.anthropic_api_key_configured ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400"}>
+              {config?.anthropic_api_key_configured ? "Configured" : "Not configured"}
+            </span>
+          </span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={anthropicKey}
+            onChange={(event) => {
+              setAnthropicKey(event.target.value);
+              setClearAnthropic(false);
+              setSaved(false);
+            }}
+            placeholder={config?.anthropic_api_key_configured ? "Enter a new key to replace the saved key" : "sk-ant-..."}
+            className={`w-full ${inputCls}`}
+          />
+          {config?.anthropic_api_key_saved && (
+            <button type="button" onClick={() => setClearAnthropic(!clearAnthropic)} className="mt-1.5 text-xs text-red-600 hover:underline dark:text-red-400">
+              {clearAnthropic ? "Keep saved Anthropic key" : "Remove saved Anthropic key"}
+            </button>
+          )}
+        </label>
+
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          API keys are private to your organisation and encrypted before storage. Leave a
+          key blank to keep it unchanged. OpenAI remains required for document indexing
+          even when Claude is active.
+        </p>
+        {error && <ErrorNote>{error}</ErrorNote>}
+        {!config?.openai_api_key_configured && !openaiKey.trim() && (
+          <ErrorNote>Add an OpenAI key before uploading documents or asking questions.</ErrorNote>
+        )}
+        <div className="flex items-center gap-3">
+          <button
+            disabled={saving}
+            onClick={() => void save()}
+            className={`min-w-24 ${btnCls}`}
+          >
+            {saving ? <Spinner className="h-4 w-4" /> : "Save"}
+          </button>
+          {saved && <span className="ka-enter text-xs text-emerald-600 dark:text-emerald-400">Saved.</span>}
+        </div>
+      </div>
+    </Card>
   );
 }
 

@@ -27,6 +27,7 @@ import logging
 from app.config import settings
 from app.generation.base import Turn
 from app.ingest.embeddings import client as openai_client
+from app.provider_errors import is_provider_error, log_provider_error
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +63,11 @@ async def rewrite_query(question: str, history: list[Turn]) -> str:
             max_tokens=120,
         )
         rewritten = (response.choices[0].message.content or "").strip().strip('"').strip()
-    except Exception:
-        logger.exception("Query rewrite failed; using the original question")
+    except Exception as exc:
+        if is_provider_error(exc):
+            log_provider_error(logger, "Query rewrite failed; using the original question", exc)
+        else:
+            logger.exception("Query rewrite failed; using the original question")
         return question
 
     # Guard against a model that ignored instructions and answered, or returned nothing.

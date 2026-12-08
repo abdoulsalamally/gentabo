@@ -1,167 +1,137 @@
-# Deploying Gentabo to Dokploy
+# Deploying Gentabo
 
-One Docker image contains everything: the React bundle is built and then served by
-FastAPI itself. So this is **a single Dokploy Application**, one domain, one
-certificate, and no CORS to configure.
+The frontend is a static Vite site on Vercel. Dokploy runs only the Python API and
+document processing, keeping Node and frontend builds off the backend host.
 
 ## Before you start
 
-**1. Push the repo to Git.** Dokploy deploys from a Git provider, and this project is
-not yet a repository:
+Push the repository to Git and confirm `backend/.env` is not committed; it contains
+your local secrets. `.gitignore` excludes it.
 
-```bash
-git init
-git add .
-git commit -m "Gentabo"
-git branch -M main
-git remote add origin git@github.com:you/gentabo.git
-git push -u origin main
-```
+The API requires Postgres with pgvector. Neon works, or create a Dokploy PostgreSQL
+service with the image `pgvector/pgvector:pg16` (the stock Postgres image does not
+include pgvector).
 
-`.gitignore` already excludes `backend/.env`, `storage/` and `node_modules/`. **Check
-that `backend/.env` is not in the commit** — it holds your OpenAI key.
+## Deploy the backend to Dokploy
 
-**2. Decide where Postgres lives.** You are on Neon today, which works fine from a
-VPS. If you would rather keep the database on the same box, create a Dokploy
-**Database → PostgreSQL** service using the image `pgvector/pgvector:pg16` — the
-stock `postgres` image has no pgvector and migration `0001` will fail on
-`CREATE EXTENSION vector`.
-
-## Create the application
-
-In Dokploy: **Project → Create Service → Application**.
+Create an **Application** from your Git repository and configure:
 
 | Setting | Value |
 |---|---|
-| Source | Your Git repo, branch `main` |
-| Build Type | **Dockerfile** |
-| Dockerfile Path | `Dockerfile` (repo root — it needs both `backend/` and `web/`) |
+| Build Type | Dockerfile |
+| Dockerfile Path | `Dockerfile` |
+| Base Directory | `/` (repository root) |
 | Port | `8000` |
 
-## Environment variables
-
-Set these under **Environment**:
+Set these environment variables in Dokploy:
 
 ```env
 DATABASE_URL=postgresql://user:pass@host/db?sslmode=require
-JWT_SECRET=<a new 48-byte secret, NOT the local one>
-OPENAI_API_KEY=sk-...
-
-LLM_PROVIDER=openai
-OPENAI_GENERATION_MODEL=gpt-4o
-
-# Set only if you also want Claude's verified citations
-# LLM_PROVIDER=anthropic
-# ANTHROPIC_API_KEY=sk-ant-...
-
+JWT_SECRET=<a new 48-byte secret>
+CREDENTIAL_ENCRYPTION_KEY=<stable URL-safe base64 key; generate command below>
 STORAGE_DIR=/data/storage
+CORS_ORIGINS=["https://your-vercel-domain.vercel.app"]
+FRONTEND_URL=https://your-vercel-domain.vercel.app
+SMTP_HOST=<your SMTP host>
+SMTP_PORT=587
+SMTP_USERNAME=<your SMTP username>
+SMTP_PASSWORD=<your SMTP password>
+SMTP_FROM_EMAIL=<verified sender address>
+SMTP_STARTTLS=true
+SMTP_USE_SSL=false
 ```
 
-> **Do not set `WEB_CONCURRENCY` / uvicorn `--workers`.** The image runs a single
-> uvicorn process on purpose — see *Scaling* below.
-
-Generate a fresh secret — do not reuse the development one:
+Generate the encryption key once:
 
 ```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"
+python -c "import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
 ```
 
-`CORS_ORIGINS` is **not needed**: the frontend is served from the same origin as the
-API. (If you ever split them, note that it is parsed as JSON:
-`CORS_ORIGINS=["https://app.example.com"]`.)
+Keep `CREDENTIAL_ENCRYPTION_KEY` in Dokploy's secret manager and never change it
+without re-encrypting all saved tenant credentials. `OPENAI_API_KEY` and
+`ANTHROPIC_API_KEY` may optionally be set as a shared fallback key; tenant admins can
+manage their own keys in **Settings → AI provider and API keys**. OpenAI is the default
+and remains required for embeddings. Adding an Anthropic key automatically switches
+answers to Claude; no provider selection is needed.
+Public organization signup requires SMTP email verification. Configure a verified
+sender and the production `FRONTEND_URL`; use port 465 with `SMTP_USE_SSL=true` if
+required by your mail provider. Do not enable both SSL and STARTTLS.
 
-## The volume — do not skip this
+Add your production Vercel domain to `CORS_ORIGINS` exactly as shown, including
+`https://` and without a trailing slash. If you also use a Vercel preview domain,
+include its exact origin too. This setting is JSON syntax.
 
-Uploaded originals are written to disk. **Without a persistent volume they are deleted
-on every redeploy**, and although the chunks survive in Postgres (so search keeps
-working), "Retry" on a failed document breaks and you can never re-chunk an existing
-file. It fails quietly and much later, which is the worst kind of failure.
+Do not set `WEB_CONCURRENCY` or uvicorn `--workers`; the entrypoint intentionally
+runs one process to avoid per-worker memory duplication and Python 3.14 worker
+startup failures. Document ingestion is serialized and OCR page rendering is bounded.
 
-**Advanced → Volumes → Add:**
+Attach persistent storage or uploaded originals will be lost on redeploy:
 
 | Type | Volume name | Mount path |
 |---|---|---|
 | Volume Mount | `gentabo-storage` | `/data` |
 
-That matches `STORAGE_DIR=/data/storage`, which the image already creates and chowns
-to the app user.
-
-## Domain
-
-**Domains → Add:** your hostname, container port `8000`, HTTPS on, certificate
-Let's Encrypt. Dokploy's Traefik terminates TLS and proxies through; the app runs
-uvicorn with `--proxy-headers` so it sees the real scheme and client IP.
-
-Streaming works through Traefik without extra configuration — it does not buffer
-responses, and the chat endpoint already sends `X-Accel-Buffering: no` for the proxies
-that do.
-
-## Deploy, then create the first admin
-
-Hit **Deploy**. The container runs `alembic upgrade head` before serving anything, so
-the schema is created on first boot. If a migration fails the container exits and
-Dokploy keeps the previous one running.
-
-There is no self-signup by design, so seed the first tenant and administrator once,
-from the container terminal (Dokploy gives you one under the service):
+Add a Dokploy domain pointing to container port `8000`, enable HTTPS, then deploy.
+The container applies database migrations at startup. Visitors can create an
+organization from the public sign-up page; the first account becomes its admin after
+email verification. For private deployments or account recovery, seed an admin from
+the container terminal:
 
 ```bash
 python -m app.seed --tenant "Your Organisation" --email you@example.com
 ```
 
-It prints a one-time password. Sign in, change it, and you're live.
+## Deploy the frontend to Vercel
 
-## After it's up
+Import the same Git repository as a Vercel project. Set **Root Directory** to `web`
+and use:
 
-**Tune the abstention floor against your real corpus.** The current value is measured
-on a small test set. Once your documents are loaded, build an eval set and re-run the
-sweep — see the "Tuning retrieval" section in the README. This is the single highest-
-value thing you can do post-launch.
+| Setting | Value |
+|---|---|
+| Framework Preset | Vite |
+| Build Command | `npm run build` |
+| Output Directory | `dist` |
 
-**Watch the OCR bill.** OCR only runs on pages with no text layer, but a large batch of
-scanned uploads costs real money. `OCR_MAX_PAGES` (default 40) caps any single
-document.
+Add this Vercel environment variable for Production (and Preview if needed):
 
-**Move Postgres closer.** If you are still on Neon `us-east-1` and your VPS is in
-Europe, every database round trip costs ~400ms and a chat turn makes several. A Neon
-project in the same region as the VPS — or Postgres on the VPS itself — is the biggest
-latency win available.
+```env
+VITE_API_URL=https://your-dokploy-api-domain.example.com
+```
 
-## Scaling
+Use the public HTTPS origin of the Dokploy API, with no trailing slash. Redeploy
+Vercel after setting or changing it; Vite embeds this value into the static bundle.
+`web/vercel.json` sends client-side routes back to the SPA entry point.
 
-Add **replicas** in Dokploy (Advanced → Replicas). Do **not** add uvicorn workers.
+After both services are deployed, open the Vercel URL, sign in with the seeded
+administrator, and verify `/health` on the Dokploy API.
 
-Two reasons. First, Python 3.14 changed the default multiprocessing start method on
-Linux from `fork` to `forkserver`, and uvicorn's multi-worker supervisor does not
-survive it — every worker dies instantly with no traceback and the proxy returns 502
-(see Troubleshooting). Second, this app is I/O-bound almost end to end (Postgres,
-OpenAI, OCR), so a single asyncio process already handles concurrency well, while each
-extra worker loads its own copy of PyMuPDF, tiktoken and the SDKs — real memory on a
-small VPS.
+## Resource and deployment notes
 
-Replicas give you the same throughput with crash isolation and a real load balancer in
-front.
+- The Dokploy Dockerfile builds only the Python API; Vercel handles Node and Vite.
+- The database pool is capped at 10 connections per API instance.
+- Only one document is ingested at a time per API instance. Scanned PDFs render at
+  most two OCR pages concurrently, rather than holding all rendered pages in RAM.
+- Keep one uvicorn process per container. If more capacity is needed, measure first;
+  additional replicas also increase the combined database connection limit.
+- OCR is only used for pages without extractable text and is capped at 40 pages per
+  document by default. Review `OCR_MAX_PAGES` before processing large scan batches.
+- Keep the API, database, and uploaded-file volume in nearby regions. This reduces
+  database round-trip time and keeps document files available after redeploys.
 
 ## Troubleshooting
 
-**"No start command could be found" / Nixpacks in the build log.**
-Dokploy is ignoring the Dockerfile. Set **Build Type → Dockerfile**, **Docker File →
-`Dockerfile`**, and make sure **Base Directory is `/`**, not `/backend` — the build is
-multi-stage and needs both `web/` and `backend/` in its context.
+**Dokploy reports Nixpacks or cannot find the Dockerfile.** Select Dockerfile build,
+set the path to `Dockerfile`, and use repository root as the base directory.
 
-**502 Bad Gateway, and the logs show `Child process [40] died` on repeat.**
-Uvicorn was started with `--workers`. Remove it (the current entrypoint does not use
-it) and redeploy. The workers die silently in the multiprocessing supervisor, before
-any application code runs — which is why there is no traceback to find.
+**The browser reports a CORS error.** Check that `CORS_ORIGINS` contains the exact
+Vercel site origin, then redeploy the backend.
 
-**502 with a real traceback in the logs.**
-That is the app failing to start. The single-process entrypoint prints it in full;
-read the last exception. Most often it is a missing environment variable.
+**API requests return a network error.** Check that Vercel's `VITE_API_URL` is the
+public HTTPS Dokploy API origin and redeploy the frontend.
 
-**Uploads disappear after a redeploy.**
-The `/data` volume is not mounted. See *The volume* above.
+**Uploads disappear after redeploy.** Mount the persistent `/data` volume in Dokploy.
 
 ## Updating
 
-Push to `main` and hit Redeploy (or enable Auto Deploy for a webhook on push).
-Migrations run automatically. The volume, and therefore your documents, survive.
+Push to Git and redeploy the affected service. API migrations run automatically on
+Dokploy startup. Changes to Vercel environment variables require a new frontend build.

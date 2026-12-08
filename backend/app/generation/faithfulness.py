@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 from app.config import settings
 from app.ingest.embeddings import client as openai_client
+from app.provider_errors import is_provider_error, log_provider_error
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +73,11 @@ async def check_faithfulness(answer: str, passages: list[str]) -> Faithfulness |
             temperature=0,
         )
         payload = json.loads(response.choices[0].message.content or "{}")
-    except Exception:
-        logger.exception("Faithfulness check failed")
+    except Exception as exc:
+        if is_provider_error(exc):
+            log_provider_error(logger, "Faithfulness check failed", exc)
+        else:
+            logger.exception("Faithfulness check failed")
         return None
 
     unsupported = [

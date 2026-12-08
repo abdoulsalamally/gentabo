@@ -20,11 +20,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from pathlib import Path
 
 import fitz  # PyMuPDF
 
 from app.config import settings
 from app.ingest.embeddings import client as openai_client
+from app.provider_errors import is_provider_error, log_provider_error
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +67,12 @@ def _render(page: fitz.Page) -> bytes:
     return page.get_pixmap(dpi=RENDER_DPI).tobytes("png")
 
 
-async def ocr_pdf_pages(path, page_numbers: list[int]) -> dict[int, str]:
+def _render_pdf_page(path: Path, page_no: int) -> bytes:
+    with fitz.open(path) as doc:
+        return _render(doc[page_no - 1])
+
+
+async def ocr_pdf_pages(path: Path, page_numbers: list[int]) -> dict[int, str]:
     """OCR the given 1-based pages. Returns {page_no: text} for pages that had text."""
     if not page_numbers:
         return {}
@@ -78,22 +85,23 @@ async def ocr_pdf_pages(path, page_numbers: list[int]) -> dict[int, str]:
         )
         page_numbers = page_numbers[: settings.ocr_max_pages]
 
-    with fitz.open(path) as doc:
-        images = {n: _render(doc[n - 1]) for n in page_numbers}
-
-    # Pages are independent, so transcribe them concurrently -- a 20-page scan done
-    # serially would take minutes and the upload would look hung.
+    # Render only after acquiring the semaphore. Holding every page image at once can
+    # use hundreds of MB for a large scan, before any OCR request has even started.
     semaphore = asyncio.Semaphore(settings.ocr_concurrency)
 
-    async def one(page_no: int, png: bytes) -> tuple[int, str]:
+    async def one(page_no: int) -> tuple[int, str]:
         async with semaphore:
             try:
+                png = await asyncio.to_thread(_render_pdf_page, path, page_no)
                 return page_no, await _transcribe(png)
-            except Exception:
-                logger.exception("OCR failed on page %d", page_no)
+            except Exception as exc:
+                if is_provider_error(exc):
+                    log_provider_error(logger, f"OCR failed on page {page_no}", exc)
+                else:
+                    logger.exception("OCR failed on page %d", page_no)
                 return page_no, ""
 
-    results = await asyncio.gather(*(one(n, png) for n, png in images.items()))
+    results = await asyncio.gather(*(one(n) for n in page_numbers))
     return {n: text for n, text in results if text}
 
 
@@ -107,6 +115,9 @@ async def ocr_image(path) -> str:
 
     try:
         return await _transcribe(png)
-    except Exception:
-        logger.exception("OCR failed for image %s", path)
+    except Exception as exc:
+        if is_provider_error(exc):
+            log_provider_error(logger, f"OCR failed for image {path}", exc)
+        else:
+            logger.exception("OCR failed for image %s", path)
         return ""

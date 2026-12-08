@@ -4,6 +4,9 @@ A multi-tenant RAG chat assistant that answers **only** from uploaded documents
 (PDF / Word / PowerPoint / text) and says *"I don't have that in my knowledge base"*
 when the answer isn't there.
 
+For production, deploy the frontend to Vercel and the API to Dokploy; see
+[DEPLOY.md](./DEPLOY.md) for the separate setup.
+
 - Chat UI, ChatGPT-style, desktop + mobile
 - Admin area: documents, categories, users, and the assistant's voice
 - Answers carry **citations back to the exact sentence** in the source file
@@ -16,12 +19,15 @@ when the answer isn't there.
 | Database | Postgres + pgvector (Neon) |
 | Retrieval | Hybrid: pgvector cosine + Postgres full-text, fused with RRF |
 | Embeddings | OpenAI `text-embedding-3-large` @ 1536 dims |
-| Generation | Pluggable: OpenAI or Anthropic (`LLM_PROVIDER`), streaming over SSE |
+| Generation | OpenAI by default; automatically uses Anthropic when an Anthropic key is configured |
 | Frontend | React + Vite + TypeScript + Tailwind |
 
-## Choosing the LLM
+## Answer providers
 
-`LLM_PROVIDER=openai` or `anthropic`. It is an env var, not a code change.
+OpenAI is the default for answers and is always required for embeddings and retrieval.
+When a tenant configures an Anthropic key in Settings, Claude is automatically used for
+answers; no provider selection is needed. If the Anthropic key is absent, answers use
+OpenAI.
 
 **The abstention guarantee does not depend on the provider.** Retrieval refuses
 unanswerable questions before any model is called, so no model swap can weaken it.
@@ -36,8 +42,14 @@ unanswerable questions before any model is called, so no model swap can weaken i
 The API reports `verified_citations` on every response so the UI can be honest about
 which kind the user is looking at, rather than presenting a model's claim as a fact.
 
-Embeddings are always OpenAI (Anthropic has no embeddings endpoint), so
-`OPENAI_API_KEY` is required either way.
+Embeddings are always OpenAI (Anthropic has no embeddings endpoint), so an OpenAI key
+must be available even when Claude is active for answers. Tenant admins can configure
+API keys from Settings; tenant keys are encrypted in the database with the stable
+`CREDENTIAL_ENCRYPTION_KEY` configured on the backend.
+Server-level `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` can optionally be used as shared
+fallback credentials. See [DEPLOY.md](./DEPLOY.md) for key setup.
+Provider errors are shown as actionable messages in chat; raw provider responses and
+API-key fragments are not sent to users or written into provider-error logs.
 
 ## Two decisions worth knowing about
 
@@ -136,6 +148,7 @@ usable window.
 ## Setup
 
 Requires Python 3.14 (installed) and a Neon account.
+Public organization sign-up also requires SMTP configuration; see [DEPLOY.md](./DEPLOY.md).
 
 ```powershell
 # 1. Database: create a project at neon.tech, then paste the DIRECT connection

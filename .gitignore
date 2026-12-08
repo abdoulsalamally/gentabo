@@ -8,5 +8,4 @@ node_modules/
 dist/
 .DS_Store
 
-# built frontend, baked into the image at build time
 backend/static/

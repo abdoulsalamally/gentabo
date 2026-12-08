@@ -15,6 +15,16 @@ from app.generation.base import CitationEvent, TextDelta, Turn, Usage
 from app.generation.factory import citation_instructions, get_generator
 from app.generation.prompting import compose_system_prompt
 from app.models import Chunk, Conversation, Message, MessageCitation, Tenant
+from app.provider_credentials import (
+    credentials_for_tenant,
+    missing_api_keys,
+    use_provider_credentials,
+)
+from app.provider_errors import (
+    is_provider_error,
+    log_provider_error,
+    provider_error_message,
+)
 from app.generation.faithfulness import check_faithfulness
 from app.retrieval.multihop import multi_hop_search
 from app.retrieval.plan import plan_queries, should_plan
@@ -157,7 +167,23 @@ async def ask(
     if not question:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Question is empty.")
 
+    tenant = await repo.session.get(Tenant, tenant_id)
+    assert tenant is not None
+    credentials = credentials_for_tenant(tenant)
+    missing = missing_api_keys(credentials)
+    if missing:
+        missing_labels = " and ".join(f"{key} API key" for key in missing)
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Configure the {missing_labels} in Settings before asking questions.",
+        )
+
     async def event_stream() -> AsyncIterator[str]:
+        with use_provider_credentials(credentials):
+            async for event in _event_stream():
+                yield event
+
+    async def _event_stream() -> AsyncIterator[str]:
         # A fresh session, deliberately: the request's session is torn down when the
         # handler returns, which happens BEFORE this body is consumed. Using it here
         # is the classic streaming-endpoint bug -- it works locally and then fails
@@ -382,8 +408,18 @@ async def ask(
 
             except Exception as exc:  # noqa: BLE001
                 await session.rollback()
-                logger.exception("Generation failed")
-                yield _sse({"type": "error", "message": str(exc)[:300]})
+                if is_provider_error(exc):
+                    log_provider_error(logger, "Generation failed", exc)
+                else:
+                    logger.exception("Generation failed")
+                yield _sse(
+                    {
+                        "type": "error",
+                        "message": provider_error_message(
+                            exc, provider=credentials.provider
+                        ),
+                    }
+                )
 
     return StreamingResponse(
         event_stream(),

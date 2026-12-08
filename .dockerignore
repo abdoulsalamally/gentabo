@@ -3,8 +3,7 @@
 **/.env
 backend/.venv
 backend/storage
-web/node_modules
-web/dist
+web/
 **/__pycache__
 **/*.pyc
 .git

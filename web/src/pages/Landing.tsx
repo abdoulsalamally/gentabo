@@ -56,6 +56,12 @@ export default function Landing() {
             >
               Sign in
             </Link>
+            <Link
+              to="/signup"
+              className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-900"
+            >
+              Sign up
+            </Link>
           </div>
         </div>
       </header>
@@ -139,6 +145,12 @@ export default function Landing() {
               className="ka-sheen relative overflow-hidden rounded-xl bg-slate-900 px-6 py-3.5 text-sm font-medium text-white shadow-lg shadow-slate-900/10 transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-xl dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
             >
               Sign in to your workspace
+            </Link>
+            <Link
+              to="/signup"
+              className="rounded-xl border border-slate-300 px-6 py-3.5 text-sm font-medium text-slate-700 transition hover:-translate-y-0.5 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-900"
+            >
+              Create an organization
             </Link>
             <a
               href="#how"

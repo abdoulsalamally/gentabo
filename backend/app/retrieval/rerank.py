@@ -30,6 +30,7 @@ import logging
 
 from app.config import settings
 from app.ingest.embeddings import client as openai_client
+from app.provider_errors import is_provider_error, log_provider_error
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +74,11 @@ async def rerank_scores(query: str, passages: list[str]) -> list[float] | None:
             temperature=0,
         )
         payload = json.loads(response.choices[0].message.content or "{}")
-    except Exception:
-        logger.exception("Rerank failed; falling back to fused order")
+    except Exception as exc:
+        if is_provider_error(exc):
+            log_provider_error(logger, "Rerank failed; falling back to fused order", exc)
+        else:
+            logger.exception("Rerank failed; falling back to fused order")
         return None
 
     # Default to a neutral 0.5 so a passage the model forgot to score is neither

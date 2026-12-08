@@ -9,6 +9,8 @@ import Chat from "./pages/Chat";
 import AIConfig from "./pages/AIConfig";
 import Settings from "./pages/Settings";
 import Insights from "./pages/Insights";
+import Signup from "./pages/Signup";
+import VerifyEmail from "./pages/VerifyEmail";
 import type { ReactNode } from "react";
 
 function Booting() {
@@ -46,6 +48,8 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Front />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/signup" element={<Signup />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
 
       {/* Everything inside the app shares one shell, so the sidebar stays on screen
           while you move between chat, AI config and settings. */}

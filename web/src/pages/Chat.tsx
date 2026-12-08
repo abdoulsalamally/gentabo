@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import {
   Api,
   askStream,
   type Citation,
+  type Doc,
   type Faithfulness,
   type Message,
   type Rating,
@@ -22,6 +23,8 @@ import {
   ThumbDownIcon,
   ThumbUpIcon,
 } from "../brand";
+import { useAuth } from "../auth";
+import { useAIReadiness } from "../aiReadiness";
 import { useConversations } from "../store/conversations";
 
 interface Draft {
@@ -46,8 +49,19 @@ export default function Chat() {
   const { id: routeId } = useParams();
   const navigate = useNavigate();
   const { scope, add, refresh } = useConversations();
+  const {
+    readiness,
+    loading: checkingAI,
+    error: readinessError,
+    refresh: refreshAIReadiness,
+  } = useAIReadiness();
+  const { me } = useAuth();
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [documents, setDocuments] = useState<Doc[] | null>(null);
+  const [checkingDocuments, setCheckingDocuments] = useState(false);
+  const [documentsError, setDocumentsError] = useState("");
+  const [documentRetry, setDocumentRetry] = useState(0);
   const [question, setQuestion] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [streaming, setStreaming] = useState(false);
@@ -109,13 +123,67 @@ export default function Chat() {
   }, [routeId, navigate]);
 
   useEffect(() => {
+    if (routeId || !readiness?.openai_api_key_configured) {
+      setCheckingDocuments(false);
+      return;
+    }
+
+    let active = true;
+    setCheckingDocuments(true);
+    setDocumentsError("");
+    void Api.documents()
+      .then((result) => {
+        if (active) setDocuments(result);
+      })
+      .catch((err) => {
+        if (active) {
+          setDocumentsError(
+            err instanceof Error ? err.message : "Could not check your documents.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingDocuments(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [routeId, readiness?.openai_api_key_configured, documentRetry]);
+
+  useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, draft]);
+
+  const hasReadyDocument = documents?.some((document) => document.status === "ready") ?? false;
+  const canAsk = readiness?.ready === true && (Boolean(routeId) || hasReadyDocument);
+  const documentsProcessing =
+    documents?.some(
+      (document) => document.status === "pending" || document.status === "processing",
+    ) ?? false;
 
   async function send(e?: FormEvent) {
     e?.preventDefault();
     const text = question.trim();
     if (!text || streaming) return;
+    if (checkingAI || !readiness?.ready) {
+      setError(
+        readinessError
+          ? "AI setup could not be checked. Try again before asking a question."
+          : "Configure the AI provider and required API keys in Settings before asking a question.",
+      );
+      return;
+    }
+    if (!routeId && !hasReadyDocument) {
+      setError(
+        documentsError
+          ? "Could not check your documents. Try again before asking a question."
+          : documentsProcessing
+            ? "Your documents are still being prepared. Try again when indexing is complete."
+            : "Upload and index a document before asking a question.",
+      );
+      return;
+    }
 
     setError("");
     setQuestion("");
@@ -248,6 +316,92 @@ export default function Chat() {
                 Answers come only from the material uploaded here — with the source
                 attached. If it isn't in there, I'll tell you so rather than guess.
               </p>
+              {!checkingAI && !readiness?.ready && (
+                <div className="mx-auto mt-6 max-w-lg rounded-2xl border border-amber-200 bg-amber-50 p-5 text-left dark:border-amber-900/50 dark:bg-amber-950/30">
+                  <h2 className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                    {readinessError ? "We couldn’t verify your AI setup" : "One quick setup before your first answer"}
+                  </h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-amber-900/80 dark:text-amber-200/90">
+                    {readinessError
+                      ? "Try checking again. AI features remain unavailable until the provider setup can be confirmed."
+                      : me?.role === "admin"
+                        ? "Add an OpenAI API key in Settings to get started. You can optionally add an Anthropic key to use Claude for answers."
+                        : "Your organization administrator needs to add an OpenAI API key before you can start chatting. They can optionally add an Anthropic key to use Claude for answers."}
+                  </p>
+                  {me?.role === "admin" ? (
+                    readinessError ? (
+                      <button
+                        type="button"
+                        onClick={() => void refreshAIReadiness()}
+                        className="mt-3 text-sm font-semibold text-amber-950 underline underline-offset-2 dark:text-amber-100"
+                      >
+                        Retry
+                      </button>
+                    ) : (
+                      <Link
+                        to="/settings"
+                        className="mt-3 inline-flex rounded-lg bg-amber-900 px-3 py-2 text-sm font-semibold text-white transition hover:bg-amber-800 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-amber-100"
+                      >
+                        Set up AI provider
+                      </Link>
+                    )
+                  ) : null}
+                </div>
+              )}
+              {readiness?.openai_api_key_configured &&
+                !checkingAI &&
+                !checkingDocuments &&
+                documentsError && (
+                  <div
+                    role="status"
+                    className="mx-auto mt-6 max-w-lg rounded-2xl border border-amber-200 bg-amber-50 p-5 text-left dark:border-amber-900/50 dark:bg-amber-950/30"
+                  >
+                    <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                      Couldn’t check your documents
+                    </p>
+                    <p className="mt-1.5 text-sm text-amber-900/80 dark:text-amber-200/90">
+                      {documentsError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setDocumentRetry((count) => count + 1)}
+                      className="mt-3 text-sm font-semibold text-amber-950 underline underline-offset-2 dark:text-amber-100"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                )}
+              {readiness?.openai_api_key_configured &&
+                !checkingAI &&
+                !checkingDocuments &&
+                !documentsError &&
+                documents &&
+                !hasReadyDocument && (
+                  <div className="mx-auto mt-6 max-w-lg rounded-2xl border border-sky-200 bg-sky-50 p-5 text-left dark:border-sky-900/50 dark:bg-sky-950/30">
+                    <h2 className="text-sm font-semibold text-sky-950 dark:text-sky-100">
+                      {documentsProcessing
+                        ? "Your documents are being prepared"
+                        : documents.length === 0
+                          ? "Your AI is ready for its first document"
+                          : "Add a document to start chatting"}
+                    </h2>
+                    <p className="mt-1.5 text-sm leading-relaxed text-sky-900/80 dark:text-sky-200/90">
+                      {me?.role === "admin"
+                        ? documentsProcessing
+                          ? "We’re indexing your files now. You can start chatting as soon as at least one document is ready."
+                          : "Upload a document so Gentabo can answer questions using your organization’s information."
+                        : "Ask your organization administrator to upload and index a document before you start chatting."}
+                    </p>
+                    {me?.role === "admin" && (
+                      <Link
+                        to="/ai-config"
+                        className="mt-3 inline-flex rounded-lg bg-sky-900 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-800 dark:bg-sky-200 dark:text-sky-950 dark:hover:bg-sky-100"
+                      >
+                        {documentsProcessing ? "View documents" : "Upload a document"}
+                      </Link>
+                    )}
+                  </div>
+                )}
             </div>
           )}
 
@@ -285,8 +439,65 @@ export default function Chat() {
           </div>
 
           {error && (
-            <div className="ka-enter mt-6 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-              {error}
+            <div
+              role="alert"
+              className="ka-enter mt-6 flex items-start gap-3 rounded-2xl border border-rose-200/80 bg-gradient-to-br from-rose-50 to-white p-4 shadow-sm dark:border-rose-900/50 dark:from-rose-950/50 dark:to-slate-950"
+            >
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700 dark:bg-rose-900/60 dark:text-rose-200">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  className="h-5 w-5"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path strokeLinecap="round" d="M12 8v4m0 4h.01" />
+                </svg>
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-rose-950 dark:text-rose-100">
+                  We couldn’t complete that request
+                </p>
+                <p className="mt-1 text-sm leading-6 text-rose-800/90 dark:text-rose-200/90">
+                  {error}
+                </p>
+                {me?.role === "member" &&
+                  (error.includes("API key") || error.includes("Settings")) && (
+                    <p className="mt-1.5 text-xs text-rose-700/80 dark:text-rose-200/80">
+                      Please ask your organization administrator to review the AI
+                      provider settings.
+                    </p>
+                  )}
+                {me?.role === "admin" &&
+                  (error.includes("API key") || error.includes("Settings")) && (
+                    <Link
+                      to="/settings"
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-800 dark:bg-rose-200 dark:text-rose-950 dark:hover:bg-rose-100"
+                    >
+                      Review API key settings
+                      <span aria-hidden="true">→</span>
+                    </Link>
+                  )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setError("")}
+                aria-label="Dismiss error"
+                className="rounded-lg p-1 text-rose-500 transition hover:bg-rose-100 hover:text-rose-800 dark:text-rose-300 dark:hover:bg-rose-900/60 dark:hover:text-rose-100"
+              >
+                <svg
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  className="h-4 w-4"
+                  aria-hidden="true"
+                >
+                  <path strokeLinecap="round" d="m5 5 10 10M15 5 5 15" />
+                </svg>
+              </button>
             </div>
           )}
 
@@ -307,13 +518,34 @@ export default function Chat() {
               }
             }}
             rows={1}
-            disabled={streaming}
-            placeholder="Ask a question…"
+            disabled={
+              streaming ||
+              checkingAI ||
+              (!routeId && checkingDocuments) ||
+              !canAsk
+            }
+            placeholder={
+              checkingAI
+                ? "Checking AI setup…"
+                : readiness?.ready
+                  ? !routeId && checkingDocuments
+                    ? "Checking your documents…"
+                    : !routeId && !hasReadyDocument
+                      ? "Upload a document to start chatting"
+                      : "Ask a question…"
+                  : "Set up your AI provider to start chatting"
+            }
             className="max-h-40 min-h-12 flex-1 resize-y rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm shadow-sm outline-none transition placeholder:text-slate-400 focus:border-slate-900 focus:ring-4 focus:ring-slate-900/5 disabled:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-slate-400 dark:focus:ring-white/5"
           />
           <button
             type="submit"
-            disabled={streaming || !question.trim()}
+            disabled={
+              streaming ||
+              checkingAI ||
+              (!routeId && checkingDocuments) ||
+              !canAsk ||
+              !question.trim()
+            }
             className="grid h-12 w-12 place-items-center rounded-2xl bg-slate-900 text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-30 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
             aria-label="Send"
           >

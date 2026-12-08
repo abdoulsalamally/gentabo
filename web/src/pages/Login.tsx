@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { Api } from "../api";
+import { Api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { Spinner } from "../components/Loading";
 import { AnimatedGentaboMark, BRAND } from "../brand";
@@ -14,6 +14,8 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [error, setError] = useState("");
+  const [unverified, setUnverified] = useState(false);
+  const [resendMessage, setResendMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
   // Accounts are created by an admin with a one-time password. The first sign-in
@@ -26,11 +28,27 @@ export default function Login() {
   async function submitLogin(e: FormEvent) {
     e.preventDefault();
     setError("");
+    setUnverified(false);
+    setResendMessage("");
     setBusy(true);
     try {
       await login(email, password);
-    } catch {
-      setError("Incorrect email or password.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Incorrect email or password.");
+      setUnverified(err instanceof ApiError && err.status === 403);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resendVerification() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await Api.resendVerification(email);
+      setResendMessage(result.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resend the verification email.");
     } finally {
       setBusy(false);
     }
@@ -158,6 +176,16 @@ export default function Login() {
               {error}
             </p>
           )}
+          {unverified && (
+            <button type="button" disabled={busy || !email} onClick={() => void resendVerification()} className="w-full text-left text-xs font-medium text-slate-700 underline dark:text-slate-300 disabled:opacity-50">
+              Resend verification email
+            </button>
+          )}
+          {resendMessage && (
+            <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300">
+              {resendMessage}
+            </p>
+          )}
 
           <button
             type="submit"
@@ -173,7 +201,11 @@ export default function Login() {
           className="ka-rise mt-5 text-center text-xs text-slate-400 dark:text-slate-600"
           style={{ animationDelay: "0.9s" }}
         >
-          Accounts are created by an administrator.{" "}
+          New to Gentabo?{" "}
+          <Link to="/signup" className="font-medium underline underline-offset-2 hover:text-slate-600">
+            Create an organization
+          </Link>
+          <span className="mx-1.5">·</span>
           <Link to="/" className="underline underline-offset-2 hover:text-slate-600">
             Back to home
           </Link>

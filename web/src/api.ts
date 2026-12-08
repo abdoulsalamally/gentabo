@@ -151,8 +151,32 @@ export interface SystemPromptPreview {
   lexical_floor: number;
 }
 
+export interface TenantAISettings {
+  provider: "openai" | "anthropic";
+  openai_api_key_configured: boolean;
+  anthropic_api_key_configured: boolean;
+  openai_api_key_saved: boolean;
+  anthropic_api_key_saved: boolean;
+}
+
+export interface TenantAIReadiness {
+  provider: "openai" | "anthropic";
+  openai_api_key_configured: boolean;
+  anthropic_api_key_configured: boolean;
+  ready: boolean;
+}
+
+export interface AuthMessage {
+  message: string;
+}
+
 const TOKEN_KEY = "ka.access";
 const REFRESH_KEY = "ka.refresh";
+const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+
+function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
+}
 
 export const tokens = {
   get access() {
@@ -182,7 +206,7 @@ export class ApiError extends Error {
 async function refreshTokens(): Promise<boolean> {
   const refresh = tokens.refresh;
   if (!refresh) return false;
-  const r = await fetch("/api/auth/refresh", {
+  const r = await fetch(apiUrl("/api/auth/refresh"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refresh_token: refresh }),
@@ -200,9 +224,9 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
 
 /** Fetch with one transparent refresh-and-retry on 401. */
 async function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  let r = await fetch(path, { ...init, headers: authHeaders(init.headers as Record<string, string>) });
+  let r = await fetch(apiUrl(path), { ...init, headers: authHeaders(init.headers as Record<string, string>) });
   if (r.status === 401 && (await refreshTokens())) {
-    r = await fetch(path, { ...init, headers: authHeaders(init.headers as Record<string, string>) });
+    r = await fetch(apiUrl(path), { ...init, headers: authHeaders(init.headers as Record<string, string>) });
   }
   return r;
 }
@@ -230,15 +254,37 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const Api = {
   async login(email: string, password: string) {
-    const r = await fetch("/api/auth/login", {
+    const r = await fetch(apiUrl("/api/auth/login"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
-    if (!r.ok) throw new ApiError(r.status, "Incorrect email or password.");
+    if (!r.ok) {
+      let message = "Incorrect email or password.";
+      if (r.status === 403) {
+        const body = await r.json();
+        if (typeof body.detail === "string") message = body.detail;
+      }
+      throw new ApiError(r.status, message);
+    }
     const data = await r.json();
     tokens.set(data.access_token, data.refresh_token);
   },
+  signup: (organization_name: string, email: string, password: string) =>
+    api<AuthMessage>("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({ organization_name, email, password }),
+    }),
+  resendVerification: (email: string) =>
+    api<AuthMessage>("/api/auth/resend-verification", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  verifyEmail: (token: string) =>
+    api<AuthMessage>("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
   me: () => api<Me>("/api/auth/me"),
   changePassword: (current_password: string, new_password: string) =>
     api<void>("/api/auth/change-password", {
@@ -247,6 +293,17 @@ export const Api = {
     }),
 
   tenant: () => api<Tenant>("/api/tenant"),
+  aiReadiness: () => api<TenantAIReadiness>("/api/tenant/ai-readiness"),
+  aiSettings: () => api<TenantAISettings>("/api/tenant/ai-settings"),
+  updateAISettings: (body: {
+    openai_api_key?: string;
+    anthropic_api_key?: string;
+    clear_openai_api_key?: boolean;
+    clear_anthropic_api_key?: boolean;
+  }) => api<TenantAISettings>("/api/tenant/ai-settings", {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  }),
   updateTenant: (body: Partial<Tenant>) =>
     api<Tenant>("/api/tenant", { method: "PATCH", body: JSON.stringify(body) }),
   systemPrompt: () => api<SystemPromptPreview>("/api/tenant/system-prompt"),

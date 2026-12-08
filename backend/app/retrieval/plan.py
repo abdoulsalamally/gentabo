@@ -31,6 +31,7 @@ import logging
 from app.config import settings
 from app.generation.base import Turn
 from app.ingest.embeddings import client as openai_client
+from app.provider_errors import is_provider_error, log_provider_error
 
 logger = logging.getLogger(__name__)
 
@@ -116,8 +117,11 @@ async def plan_queries(question: str, history: list[Turn]) -> list[str]:
             temperature=0,
         )
         payload = json.loads(response.choices[0].message.content or "{}")
-    except Exception:
-        logger.exception("Query planning failed; using a single hop")
+    except Exception as exc:
+        if is_provider_error(exc):
+            log_provider_error(logger, "Query planning failed; using a single hop", exc)
+        else:
+            logger.exception("Query planning failed; using a single hop")
         return [question]
 
     queries = [

@@ -2,12 +2,45 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=72)
+
+
+class SignUpRequest(BaseModel):
+    organization_name: str = Field(min_length=1, max_length=200)
+    email: EmailStr
+    password: SecretStr = Field(min_length=10, max_length=72)
+
+    @field_validator("organization_name")
+    @classmethod
+    def strip_organization_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Organization name cannot be blank.")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_bytes(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value().encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 UTF-8 bytes.")
+        return value
+
+
+class EmailRequest(BaseModel):
+    email: EmailStr
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class AuthMessage(BaseModel):
+    message: str
 
 
 class RefreshRequest(BaseModel):
@@ -67,6 +100,38 @@ class TenantUpdate(BaseModel):
     # citation rules are composed in code and cannot be edited away from here.
     voice_prompt: str | None = Field(default=None, max_length=20000)
     abstention_message: str | None = Field(default=None, min_length=1, max_length=2000)
+
+
+class TenantAISettingsOut(BaseModel):
+    provider: Literal["openai", "anthropic"]
+    openai_api_key_configured: bool
+    anthropic_api_key_configured: bool
+    openai_api_key_saved: bool
+    anthropic_api_key_saved: bool
+
+
+class TenantAIReadinessOut(BaseModel):
+    provider: Literal["openai", "anthropic"]
+    openai_api_key_configured: bool
+    anthropic_api_key_configured: bool
+    ready: bool
+
+
+class TenantAISettingsUpdate(BaseModel):
+    openai_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=500)
+    anthropic_api_key: SecretStr | None = Field(default=None, min_length=1, max_length=500)
+    clear_openai_api_key: bool = False
+    clear_anthropic_api_key: bool = False
+
+    @field_validator("openai_api_key", "anthropic_api_key")
+    @classmethod
+    def strip_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        normalized = value.get_secret_value().strip()
+        if not normalized:
+            raise ValueError("API keys cannot be blank.")
+        return SecretStr(normalized)
 
 
 class SystemPromptPreview(BaseModel):

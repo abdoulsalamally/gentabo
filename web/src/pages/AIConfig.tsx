@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Api,
   type Category,
@@ -20,6 +21,7 @@ import {
 import DocumentViewer from "../components/DocumentViewer";
 import FileBadge, { FormatChip } from "../components/FileBadge";
 import { SkeletonRows, Spinner } from "../components/Loading";
+import { useAIReadiness } from "../aiReadiness";
 import {
   Card,
   Empty,
@@ -72,6 +74,8 @@ export default function AIConfig() {
 /* ---------------------------------------------------------------- documents */
 
 function Documents() {
+  const { readiness, loading: checkingAI } = useAIReadiness();
+  const embeddingReady = readiness?.openai_api_key_configured === true;
   const [docs, setDocs] = useState<Doc[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoryId, setCategoryId] = useState("");
@@ -104,6 +108,10 @@ function Documents() {
 
   async function upload(files: FileList | null) {
     if (!files?.length) return;
+    if (!embeddingReady) {
+      setError("Configure an OpenAI API key in Settings before uploading documents.");
+      return;
+    }
     setError("");
     try {
       for (const file of Array.from(files)) {
@@ -165,6 +173,21 @@ function Documents() {
         subtitle="Scanned pages and photos are read automatically with OCR — no need to convert them first."
         icon={<FileIcon className="h-4 w-4" />}
       >
+        {!embeddingReady && (
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
+            <p className="font-semibold">
+              {checkingAI ? "Checking AI setup…" : "OpenAI is needed to index documents"}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-amber-900/80 dark:text-amber-200/90">
+              Add an OpenAI API key in Settings before uploading or reprocessing files.
+            </p>
+            {!checkingAI && (
+              <Link to="/settings" className="mt-2 inline-flex text-xs font-semibold underline underline-offset-2">
+                Configure API key
+              </Link>
+            )}
+          </div>
+        )}
         {/* Category first, file second -- deliberately.
             The picker used to sit beside the file input, and the browser's file dialog
             opens the instant you click Choose file. So the natural left-to-right reading
@@ -201,7 +224,7 @@ function Documents() {
             type="file"
             multiple
             accept=".pdf,.docx,.pptx,.xlsx,.xlsm,.csv,.txt,.md,.png,.jpg,.jpeg,.webp,.tif,.tiff"
-            disabled={uploading !== null}
+            disabled={uploading !== null || !embeddingReady}
             onChange={(e) => void upload(e.target.files)}
             className="block w-full cursor-pointer rounded-xl border border-dashed border-slate-300 py-3 text-sm text-slate-500 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-sm file:font-medium file:text-white hover:border-slate-400 hover:file:bg-slate-800 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400 dark:file:bg-white dark:file:text-slate-900"
           />
@@ -320,11 +343,12 @@ function Documents() {
 
                 {d.status === "failed" && (
                   <button
+                    disabled={!embeddingReady}
                     onClick={async () => {
                       await Api.reingestDocument(d.id);
                       await load();
                     }}
-                    className="rounded-lg px-2 py-1 text-xs text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                    className="rounded-lg px-2 py-1 text-xs text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Retry
                   </button>
@@ -646,6 +670,8 @@ const EVAL_PLACEHOLDER = `Paste one test per line, as JSON.
 {"question": "What is our parental leave policy?", "expect": null}`;
 
 function Evaluation() {
+  const { readiness, loading: checkingAI } = useAIReadiness();
+  const embeddingReady = readiness?.openai_api_key_configured === true;
   const [text, setText] = useState("");
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<EvalResult | null>(null);
@@ -687,11 +713,20 @@ function Evaluation() {
         subtitle="Ask real questions with the file that should answer each one. The harness reports how often the right source is retrieved, how often it wrongly refuses, and how often it correctly refuses — then recommends a relevance floor."
         icon={<GaugeIcon className="h-4 w-4" />}
         action={
-          <button disabled={running} onClick={run} className={`min-w-24 ${btnCls}`}>
+          <button disabled={running || checkingAI || !embeddingReady} onClick={run} className={`min-w-24 ${btnCls}`}>
             {running ? <Spinner className="h-4 w-4" /> : "Run"}
           </button>
         }
       >
+        {!embeddingReady && (
+          <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+            Retrieval evaluation uses OpenAI embeddings. Configure an OpenAI API key in{" "}
+            <Link to="/settings" className="font-semibold underline underline-offset-2">
+              Settings
+            </Link>{" "}
+            to run it.
+          </p>
+        )}
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}

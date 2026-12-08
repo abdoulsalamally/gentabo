@@ -10,7 +10,8 @@ from app.config import settings
 from app.deps import AdminUser, CurrentUser, Repo
 from app.ingest.extract import EXTENSION_MIME, SUPPORTED_EXTENSIONS  # noqa: F401
 from app.ingest.pipeline import ingest_document
-from app.models import Category, Chunk, Document
+from app.models import Category, Chunk, Document, Tenant
+from app.provider_credentials import credentials_for_tenant, missing_api_keys
 from app.schemas import DocumentOut, DocumentUpdate, PassageOut
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,19 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 # Scans are heavy: a 40-page 200-DPI PDF can run to tens of megabytes.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
+
+async def _require_embedding_key(repo: Repo) -> None:
+    tenant = await repo.session.get(Tenant, repo.tenant_id)
+    assert tenant is not None
+    missing = missing_api_keys(
+        credentials_for_tenant(tenant), require_answer_provider=False
+    )
+    if missing:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Configure an OpenAI API key in Settings before uploading or reprocessing documents.",
+        )
 
 
 def _to_out(doc: Document, category_name: str | None) -> DocumentOut:
@@ -58,6 +72,7 @@ async def upload_document(
     file: UploadFile = File(...),
     category_id: uuid.UUID | None = Form(default=None),
 ) -> DocumentOut:
+    await _require_embedding_key(repo)
     filename = Path(file.filename or "").name  # strip any path components
     if not filename:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Missing filename.")
@@ -148,6 +163,7 @@ async def reingest_document(
     document_id: uuid.UUID, admin: AdminUser, repo: Repo, background: BackgroundTasks
 ) -> DocumentOut:
     """Re-run the pipeline -- for a failed upload, or after chunking is retuned."""
+    await _require_embedding_key(repo)
     doc = await repo.get(Document, document_id)
     if doc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found.")

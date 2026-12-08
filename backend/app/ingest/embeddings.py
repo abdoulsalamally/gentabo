@@ -1,25 +1,27 @@
 import asyncio
 import logging
+from functools import lru_cache
 
 from openai import AsyncOpenAI, RateLimitError
 
 from app.config import settings
+from app.provider_credentials import openai_api_key
 
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 96
 MAX_RETRIES = 5
 
-_client: AsyncOpenAI | None = None
+@lru_cache(maxsize=32)
+def _client_for_key(api_key: str) -> AsyncOpenAI:
+    return AsyncOpenAI(api_key=api_key)
 
 
 def client() -> AsyncOpenAI:
-    global _client
-    if _client is None:
-        if not settings.openai_api_key:
-            raise RuntimeError("OPENAI_API_KEY is not set.")
-        _client = AsyncOpenAI(api_key=settings.openai_api_key)
-    return _client
+    api_key = openai_api_key()
+    if not api_key:
+        raise RuntimeError("No OpenAI API key is configured for this tenant.")
+    return _client_for_key(api_key)
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]]:

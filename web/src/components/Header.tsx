@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { BRAND, GentaboMark } from "../brand";
 import { useAuth } from "../auth";
 import { useTheme, type Theme } from "../theme";
+import { useAIReadiness } from "../aiReadiness";
 
 /** Sun / moon / laptop, for the three theme choices. */
 function ThemeIcon({ theme, className = "h-4 w-4" }: { theme: Theme; className?: string }) {
@@ -49,6 +50,7 @@ function initials(email: string): string {
 
 export default function Header({ left }: { left?: ReactNode }) {
   const { me, logout } = useAuth();
+  const { readiness, loading: checkingAI, error: readinessError, refresh } = useAIReadiness();
   const { theme, resolved, setTheme, toggle } = useTheme();
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -71,7 +73,18 @@ export default function Header({ left }: { left?: ReactNode }) {
 
   if (!me) return null;
 
+  const configured = readiness?.ready === true;
+  const missingKeys = readiness
+    ? [
+        !readiness.openai_api_key_configured && "OpenAI API key (needed for document indexing)",
+        readiness.provider === "anthropic" &&
+          !readiness.anthropic_api_key_configured &&
+          "Anthropic API key (needed for Claude answers)",
+      ].filter((item): item is string => Boolean(item))
+    : [];
+
   return (
+    <>
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white/80 px-3 backdrop-blur-md sm:px-5 dark:border-slate-800 dark:bg-slate-950/80">
       {left}
 
@@ -176,5 +189,36 @@ export default function Header({ left }: { left?: ReactNode }) {
         </div>
       </div>
     </header>
+    {!checkingAI && (readinessError || !configured) && (
+      <div
+        role={readinessError ? "status" : "alert"}
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100 sm:px-6"
+      >
+        <div>
+          <p className="font-semibold">
+            {readinessError ? "Couldn’t check your AI setup" : "Finish setting up your AI provider"}
+          </p>
+          <p className="mt-0.5 text-amber-800 dark:text-amber-200">
+            {readinessError
+              ? "AI features stay unavailable until the setup status can be confirmed."
+              : me.role === "admin"
+                ? `Add ${missingKeys.join(" and ")} in Settings to use chat and document tools.`
+                : "Ask your organization administrator to configure an AI provider and API key before using AI features."}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          {readinessError ? (
+            <button type="button" onClick={() => void refresh()} className="font-semibold underline underline-offset-2">
+              Retry
+            </button>
+          ) : me.role === "admin" ? (
+            <Link to="/settings" className="rounded-lg bg-amber-900 px-3 py-1.5 font-semibold text-white transition hover:bg-amber-800 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-amber-100">
+              Configure now
+            </Link>
+          ) : null}
+        </div>
+      </div>
+    )}
+    </>
   );
 }

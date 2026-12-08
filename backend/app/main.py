@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.db import engine
+from app.provider_errors import is_provider_error, log_provider_error
 from app.routers import (
     analytics,
     auth,
@@ -53,8 +54,16 @@ async def _warm() -> None:
 
             await embed_query("warmup")
             logger.info("warmup: embeddings ready in %.2fs", time.monotonic() - start)
-        except Exception:
-            logger.warning("warmup: embeddings unavailable", exc_info=True)
+        except Exception as exc:
+            if is_provider_error(exc):
+                log_provider_error(
+                    logger,
+                    "warmup: embeddings unavailable",
+                    exc,
+                    level=logging.WARNING,
+                )
+            else:
+                logger.warning("warmup: embeddings unavailable", exc_info=True)
 
 
 @asynccontextmanager
@@ -101,13 +110,8 @@ async def health() -> dict[str, str]:
 
 
 # --------------------------------------------------------------------------
-# Serve the built frontend from the same origin, when it is present.
-#
-# In production the React bundle is baked into this image (see the root
-# Dockerfile). Serving it here rather than as a separate site means one domain,
-# one certificate, no CORS, and no VITE_API_URL to configure -- the app's existing
-# relative "/api/..." calls just work. In development STATIC_DIR does not exist and
-# this block is skipped, so Vite keeps serving the frontend with its dev proxy.
+# Optionally serve a SPA bundle when STATIC_DIR is provided. Production frontend
+# assets are hosted on Vercel, so the Dokploy API image does not include them.
 # --------------------------------------------------------------------------
 _static = Path(settings.static_dir)
 
