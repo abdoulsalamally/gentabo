@@ -483,15 +483,30 @@ export default function Landing() {
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
                 Software Engineer · AI &amp; RAG Systems
               </p>
-              <a
-                href="https://github.com/abdoulsalamally"
-                target="_blank"
-                rel="noreferrer"
-                className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-slate-700 transition hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-400"
-              >
-                GitHub profile
-                <span aria-hidden>↗</span>
-              </a>
+              <div className="mt-4 flex flex-col items-start gap-3 text-sm">
+                <a
+                  href="mailto:abdelsalami2016@gmail.com"
+                  className="text-slate-700 transition hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-400"
+                >
+                  abdelsalami2016@gmail.com
+                </a>
+                <a
+                  href="https://linkedin.com/in/abdoulsalamally"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-slate-700 transition hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-400"
+                >
+                  LinkedIn <span aria-hidden>↗</span>
+                </a>
+                <a
+                  href="https://github.com/abdoulsalamally"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-slate-700 transition hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-400"
+                >
+                  GitHub <span aria-hidden>↗</span>
+                </a>
+              </div>
             </div>
           </div>
 
