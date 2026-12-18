@@ -1,7 +1,6 @@
 # Gentabo API
 
-FastAPI backend for Gentabo. The frontend is maintained separately in
-`mayraticlabs/gentabo` and hosted on Vercel.
+FastAPI backend for Gentabo. 
 
 ## Deploy to Dokploy
 
